@@ -35,3 +35,17 @@ Concepts explained while building GameLens, stage by stage, compared with what I
 
 ### Automated PR review (Claude Code GitHub Actions)
 - The Claude GitHub App plus a workflow that reviews every PR. Requires a secret in the repository (configured by me, never in code). Each review consumes tokens.
+
+### Interview check (stage 0)
+My first answers, then the corrected version.
+
+1. **Why pin GitHub Actions to a commit SHA instead of `@v7`?** *(I didn't know.)*
+   A tag is a movable alias; whoever controls the action's repo can repoint it. A compromised tag runs malicious code with my repo's token (real case: `tj-actions/changed-files`, 2025). A SHA is immutable. Cost: no automatic fixes and an unreadable ref, so add a `# v7.0.1` comment and let Dependabot open update PRs.
+2. **What does `permissions: contents: read` do?** *(I said: without it the CI can't read the commit.)*
+   Inverted. It **restricts** the `GITHUB_TOKEN`; checkout works without it. Without declaring, the token gets the repository's default permissions, which may include write access. Declaring read-only means a malicious action or package can't push to `main`. Least privilege, like `db_datareader` instead of `db_owner`.
+3. **What is `global.json` for?** *(I said: global project settings.)*
+   Shared build settings live in `Directory.Build.props`. `global.json` **pins the .NET SDK version** (and here selects the test runner), so every machine and the CI build with the same SDK. Without it, a newer SDK can bring new analyzer rules that fail on one machine and pass on another.
+4. **Why a read-only `architect` subagent instead of asking the main agent?** *(I said: more specialized, fewer mistakes.)*
+   Partly. Main reasons: **separate context** (it didn't write the code, so it isn't biased by it, like not approving your own PR), **least privilege** (it reports, it can't silently "fix"), and **cost** (a model per task). The `reviewer`'s real limitation: it has shell access, so read-only relies on instructions; and as an LLM it can miss or invent issues. It complements tests, it doesn't replace them.
+5. **What is Central Package Management and what bug does it prevent?** *(I didn't know.)*
+   Versions live only in `Directory.Packages.props`; `.csproj` files reference packages without versions. It prevents different projects using different versions of the same package, which leads to `FileLoadException` / `MissingMethodException` or "only fails on the server" behavior, because only one DLL version is loaded at runtime. Like normalizing a table: one source of truth for a duplicated value.
