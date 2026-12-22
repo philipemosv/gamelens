@@ -97,6 +97,60 @@ Not changed: no fsync before rename (only matters on power loss for a local tool
 - An I/O error while saving the manifest no longer aborts every month; the record stays in memory and the final save writes it.
 - Lesson: three reviewers with different contexts (author, `reviewer` subagent, PR action) found different things. The PR review is worth its token cost.
 
+## 2026-12-22 · Stage 2
+
+### D-017: Series-only collector mode for the five other games
+- `--series-only` asks for one review per month (page size 1) only to read `query_summary`: 419 requests for five games, 0 HTTP 429. A full collection of Elden Ring alone would be ~5,800 pages.
+- Games with a full collection (`manifest.json` exists) are skipped, so each `monthly.json` has a single writer. If any month fails, the previous file stays.
+
+### D-018: Public data contract v1
+- One `games.json` index and one `reports/{appId}.json` per game, written by `GameLens.Publisher`. Same shape as the future API (stage 6), so the front end will not change when the source does.
+- **Deterministic output:** fixed field order, 2-space indent, `\n`, trailing newline; `asOf` comes from the data, never from the clock. A second run changes nothing (`0 changed`), so diffs in Git are real data changes.
+- `analysis: null` means the report is partial (no themes yet); the UI shows a notice instead of empty columns.
+- Theme `share` is a fraction 0..1 of the analysed reviews of that polarity.
+- The index carries `reportPath`: the front end never builds file names. Paths are validated as relative `.json` paths under the data root.
+- `releaseDate` is in the contract; marking the end of early access on the chart is deferred.
+- The same example files in `contracts/` are tested byte for byte in C# and parsed in TypeScript, so both sides agree on the contract.
+
+### D-019: Angular stack
+- Angular 22, standalone components, zoneless, signals, Vitest (the CLI defaults). No UI library: three screens do not justify the bundle size or the styling fight. Initial load is 69 kB compressed; the report page is a 6 kB lazy chunk.
+- Fonts self-hosted through `@fontsource` packages: no request to Google from visitors' browsers.
+- Data access through `HttpClient` + `firstValueFrom` in one service (`GameDataService`), not `httpResource`: a plain Promise is enough here and easy to fake in tests.
+- **Runtime validation** of every loaded file (`parseReport`, `parseGameIndex`): TypeScript types disappear at runtime. An unknown `schemaVersion` or a bad shape gives a clear error page, not a broken chart.
+- Theme text will come from an LLM: rendered only through interpolation, never `innerHTML` (tested with a hostile title).
+- Node 26 pinned in `web/.nvmrc`; CI reads the same file.
+
+### D-020: Trend chart design
+- **Two stacked charts sharing the month axis**, not one chart with two y axes: % positive on top, number of reviews below. Two scales on one plot make the crossing points of the lines look meaningful when they are not.
+- The % axis ends at 100 and starts at the tens below the lowest month. Starting at 0 would flatten a 85% to 95% change into a straight line. Bars always start at 0.
+- A month with no reviews breaks the line instead of plotting 0%.
+- The open month is drawn dashed with a hollow marker and lighter bar, and the legend says "data as of". It is excluded from the direct label and the screen-reader summary.
+- Accessibility: focusable chart, arrow keys / Home / End move a crosshair, a live region reads the month, a text summary describes range and extremes, and a "Show the data as a table" view lists every month.
+- Colors checked with a palette validator, not by eye: accent `#2447D8` passes contrast on white. A lighter blue for bars failed (2.3:1), so bars use the accent with opacity and never carry information alone.
+
+### D-021: Published aggregates are committed
+- `web/public/data` is 68 KB for six games and contains only aggregates (no review text, no user ids). Committing it makes the site build without running the collector and lets the contract tests check the real files in CI. Raw reviews stay out of Git (`data/`).
+
+### D-022: Fixes from the `reviewer` run on stage 2
+Important:
+- **Blocker: the web data layer and the published data were never committed.** The `.gitignore` rule `data/` matched *every* folder named `data`, including `web/src/app/data/` and `web/public/data/`. Tests passed locally only because the files existed on disk; CI would have failed on missing imports. Rule anchored to the root (`/data/`) and the branch verified from a fresh clone.
+- **A failed month could publish a wrong series.** The collector wrote `monthly.json` even when a month failed: stale counts shown as a complete month under a newer `asOf`, or a missing month that the chart silently joined. Now the previous file is kept when any month fails (same rule as `--series-only`), and `ReportBuilder` rejects non-contiguous months or a partial month that is not the last.
+- **Missing input silently shrank the index.** On a machine with only part of `data/`, the Publisher rewrote `games.json` with fewer games and exited 0. Now it is all or nothing: any game without a series, or any invalid series, writes nothing and exits 1 (`PublishRun`, tested).
+
+Minor: a tap on the chart selects the month under the finger (`pointerdown`); year labels thin out on narrow screens; the partial month no longer sets the % axis (its marker is clamped); Enter with nothing highlighted does nothing; clicking the search field reopens the list; a live region announces the number of matches; page titles reset per state; tests for the index cache, out-of-order report loads (checked by breaking the guard and watching the test fail) and the search page; Prettier check in CI.
+
+### AI mistakes and fixes (stage 2)
+- **Ran `cat > file` with no input**: the shell waited for stdin and the session hung. Stopped the task; checked that the edits before it were applied.
+- **First chart idea put volume bars and % positive on the same plot with two y axes.** Changed to two stacked charts before writing code (D-020).
+- **A chart test expected one line segment where there were two** (a month with no reviews splits the line). The component was right; the test was wrong.
+- **Months with 0 reviews produced empty `<path>` elements.** Filtered out.
+- **Spec files used `node:fs` without Node type definitions**; added `@types/node` for tests only.
+- **The first render showed the "80%" tick of the top chart touching the "5K" tick of the bottom chart.** Found only by taking a screenshot; added a 20 px gap. Tests cannot catch layout collisions.
+- **The Publisher printed `96,9%`** (the machine's culture). Switched console output to the invariant culture; the JSON was already culture-independent.
+- **The `.gitignore` blocker above was mine**: I filtered `git status` output to hide the long list of new web files, which also hid that the `data` folders were missing. Lesson: check `git status --ignored` or a fresh clone, not a filtered list.
+- **Prettier split SVG `<text>` elements over several lines**, adding spaces inside the labels (a test caught `" 80% "`). SVG labels now use `[textContent]`, which a formatter cannot change.
+- **The `!` shell does not load nvm**, so `node --version` showed the system Node 22. Commands load nvm explicitly.
+
 ### AI mistakes and fixes (stage 1)
 - **Assumed `TokenBucketRateLimiter.TryReplenish` adds a fixed number of tokens per call in manual mode.** Tests timed out. Reading the .NET source showed manual mode adds tokens based on real elapsed time, so a fake clock cannot drive it. Switched to automatic replenishment and real-time tests with a fast rate.
 - **`System.Text.Json` escaped `+` as `\u002B`** in the request JSON. Valid JSON, but not what was verified by hand. Switched the request serializer to relaxed escaping so the request matches the tested format.

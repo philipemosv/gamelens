@@ -1,0 +1,316 @@
+{
+  "schemaVersion": 1,
+  "appId": 1245620,
+  "name": "Elden Ring",
+  "asOf": "2026-12-22T22:18:39+00:00",
+  "language": "english",
+  "reviewsSince": "2022-02-24",
+  "releaseDate": "2022-02-24",
+  "totals": {
+    "reviews": 580209,
+    "positive": 545248,
+    "negative": 34961,
+    "positivePercent": 94
+  },
+  "analysis": null,
+  "complaints": [],
+  "praise": [],
+  "monthly": [
+    {
+      "month": "2022-02",
+      "positive": 47440,
+      "negative": 6691
+    },
+    {
+      "month": "2022-03",
+      "positive": 134584,
+      "negative": 7578
+    },
+    {
+      "month": "2022-04",
+      "positive": 38770,
+      "negative": 2144
+    },
+    {
+      "month": "2022-05",
+      "positive": 15452,
+      "negative": 926
+    },
+    {
+      "month": "2022-06",
+      "positive": 9015,
+      "negative": 539
+    },
+    {
+      "month": "2022-07",
+      "positive": 6227,
+      "negative": 423
+    },
+    {
+      "month": "2022-08",
+      "positive": 5512,
+      "negative": 374
+    },
+    {
+      "month": "2022-09",
+      "positive": 4218,
+      "negative": 271
+    },
+    {
+      "month": "2022-10",
+      "positive": 3773,
+      "negative": 231
+    },
+    {
+      "month": "2022-11",
+      "positive": 20587,
+      "negative": 365
+    },
+    {
+      "month": "2022-12",
+      "positive": 8871,
+      "negative": 587
+    },
+    {
+      "month": "2023-01",
+      "positive": 10648,
+      "negative": 626
+    },
+    {
+      "month": "2023-02",
+      "positive": 6583,
+      "negative": 360
+    },
+    {
+      "month": "2023-03",
+      "positive": 6567,
+      "negative": 323
+    },
+    {
+      "month": "2023-04",
+      "positive": 3980,
+      "negative": 233
+    },
+    {
+      "month": "2023-05",
+      "positive": 3213,
+      "negative": 187
+    },
+    {
+      "month": "2023-06",
+      "positive": 3115,
+      "negative": 154
+    },
+    {
+      "month": "2023-07",
+      "positive": 5410,
+      "negative": 390
+    },
+    {
+      "month": "2023-08",
+      "positive": 3961,
+      "negative": 254
+    },
+    {
+      "month": "2023-09",
+      "positive": 2923,
+      "negative": 158
+    },
+    {
+      "month": "2023-10",
+      "positive": 4194,
+      "negative": 322
+    },
+    {
+      "month": "2023-11",
+      "positive": 4069,
+      "negative": 164
+    },
+    {
+      "month": "2023-12",
+      "positive": 4746,
+      "negative": 318
+    },
+    {
+      "month": "2024-01",
+      "positive": 7134,
+      "negative": 376
+    },
+    {
+      "month": "2024-02",
+      "positive": 6443,
+      "negative": 298
+    },
+    {
+      "month": "2024-03",
+      "positive": 7280,
+      "negative": 303
+    },
+    {
+      "month": "2024-04",
+      "positive": 4415,
+      "negative": 203
+    },
+    {
+      "month": "2024-05",
+      "positive": 6315,
+      "negative": 339
+    },
+    {
+      "month": "2024-06",
+      "positive": 27383,
+      "negative": 1403
+    },
+    {
+      "month": "2024-07",
+      "positive": 26602,
+      "negative": 1452
+    },
+    {
+      "month": "2024-08",
+      "positive": 9371,
+      "negative": 502
+    },
+    {
+      "month": "2024-09",
+      "positive": 5311,
+      "negative": 323
+    },
+    {
+      "month": "2024-10",
+      "positive": 3883,
+      "negative": 220
+    },
+    {
+      "month": "2024-11",
+      "positive": 5288,
+      "negative": 203
+    },
+    {
+      "month": "2024-12",
+      "positive": 5828,
+      "negative": 340
+    },
+    {
+      "month": "2025-01",
+      "positive": 5510,
+      "negative": 341
+    },
+    {
+      "month": "2025-02",
+      "positive": 3924,
+      "negative": 252
+    },
+    {
+      "month": "2025-03",
+      "positive": 4580,
+      "negative": 328
+    },
+    {
+      "month": "2025-04",
+      "positive": 3414,
+      "negative": 256
+    },
+    {
+      "month": "2025-05",
+      "positive": 3805,
+      "negative": 280
+    },
+    {
+      "month": "2025-06",
+      "positive": 4344,
+      "negative": 311
+    },
+    {
+      "month": "2025-07",
+      "positive": 4530,
+      "negative": 321
+    },
+    {
+      "month": "2025-08",
+      "positive": 3017,
+      "negative": 187
+    },
+    {
+      "month": "2025-09",
+      "positive": 2057,
+      "negative": 135
+    },
+    {
+      "month": "2025-10",
+      "positive": 1942,
+      "negative": 138
+    },
+    {
+      "month": "2025-11",
+      "positive": 2149,
+      "negative": 144
+    },
+    {
+      "month": "2025-12",
+      "positive": 3094,
+      "negative": 232
+    },
+    {
+      "month": "2026-01",
+      "positive": 3756,
+      "negative": 284
+    },
+    {
+      "month": "2026-02",
+      "positive": 2531,
+      "negative": 187
+    },
+    {
+      "month": "2026-03",
+      "positive": 2860,
+      "negative": 223
+    },
+    {
+      "month": "2026-04",
+      "positive": 2863,
+      "negative": 186
+    },
+    {
+      "month": "2026-05",
+      "positive": 2994,
+      "negative": 213
+    },
+    {
+      "month": "2026-06",
+      "positive": 2992,
+      "negative": 189
+    },
+    {
+      "month": "2026-07",
+      "positive": 2655,
+      "negative": 200
+    },
+    {
+      "month": "2026-08",
+      "positive": 2754,
+      "negative": 373
+    },
+    {
+      "month": "2026-09",
+      "positive": 2438,
+      "negative": 244
+    },
+    {
+      "month": "2026-10",
+      "positive": 1833,
+      "negative": 144
+    },
+    {
+      "month": "2026-11",
+      "positive": 4755,
+      "negative": 105
+    },
+    {
+      "month": "2026-12",
+      "positive": 1340,
+      "negative": 108,
+      "partial": true
+    }
+  ]
+}

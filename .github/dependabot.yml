@@ -9,3 +9,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    # Angular packages must move together; one PR per group instead of one per package.
+    groups:
+      angular:
+        patterns: ["@angular/*", "@angular-devkit/*"]
+      testing:
+        patterns: ["vitest", "@vitest/*", "jsdom"]

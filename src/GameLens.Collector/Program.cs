@@ -1,4 +1,5 @@
 using GameLens.Collector;
+using GameLens.Core.Games;
 using GameLens.Steam;
 
 using Microsoft.Extensions.Configuration;
@@ -6,17 +7,25 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
-// Usage: dotnet run --project src/GameLens.Collector -- --app 814380 [--out data] [--parallelism 6] [--rate 5]
+// Usage:
+//   dotnet run --project src/GameLens.Collector -- --app 814380                 full collection (reviews + series)
+//   dotnet run --project src/GameLens.Collector -- --app all --series-only      monthly counts only
+// Options: [--out data] [--parallelism 6] [--rate 5]
+
+// "--series-only" is a bare flag; the configuration system expects key/value pairs.
+var seriesOnly = args.Contains("--series-only", StringComparer.Ordinal);
+var configArgs = args.Where(a => a != "--series-only").ToArray();
+
 // Content root = the executable's folder, so appsettings.json is found even when running from the
 // repo root. Relative output paths (--out data) still resolve against the current directory.
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
-    Args = args,
+    Args = configArgs,
     ContentRootPath = AppContext.BaseDirectory,
 });
-builder.Configuration.AddCommandLine(args, new Dictionary<string, string>
+builder.Configuration.AddCommandLine(configArgs, new Dictionary<string, string>
 {
-    ["--app"] = "Collector:AppId",
+    ["--app"] = "Collector:App",
     ["--out"] = "Collector:OutputDirectory",
     ["--parallelism"] = "Collector:MaxParallelism",
     ["--rate"] = "Steam:RequestsPerSecond",
@@ -24,7 +33,10 @@ builder.Configuration.AddCommandLine(args, new Dictionary<string, string>
 
 builder.Services.AddOptions<CollectorOptions>()
     .Bind(builder.Configuration.GetSection(CollectorOptions.SectionName))
-    .Validate(o => o.AppId > 0, "--app is required, e.g. --app 814380.")
+    .PostConfigure(o => o.SeriesOnly |= seriesOnly)
+    .Validate(o => !string.IsNullOrWhiteSpace(o.App), "--app is required, e.g. --app 814380 (or --app all with --series-only).")
+    .Validate(o => !o.AllGames || o.SeriesOnly, "--app all is only allowed with --series-only.")
+    .Validate(o => o.AllGames || uint.TryParse(o.App, out _), "--app must be a Steam app id or 'all'.")
     .Validate(o => o.MaxParallelism is >= 1 and <= 32, "--parallelism must be between 1 and 32.");
 builder.Services.AddOptions<SteamOptions>()
     .Bind(builder.Configuration.GetSection(SteamOptions.SectionName))
@@ -32,6 +44,7 @@ builder.Services.AddOptions<SteamOptions>()
     .Validate(o => o.Burst >= 1 && o.MaxRetryAttempts >= 0, "Steam:Burst must be >= 1 and MaxRetryAttempts >= 0.");
 builder.Services.AddSteamReviewClient();
 builder.Services.AddSingleton<CollectionRunner>();
+builder.Services.AddSingleton<SeriesRunner>();
 
 using var host = builder.Build();
 
@@ -47,12 +60,14 @@ catch (OptionsValidationException ex)
     return 2;
 }
 
-var games = GameCatalog.Load(Path.Combine(AppContext.BaseDirectory, "games.json"));
-var game = games.FirstOrDefault(g => g.AppId.Value == settings.AppId);
-if (game is null)
+var catalog = GameCatalog.Load(Path.Combine(AppContext.BaseDirectory, GameCatalog.FileName));
+var games = settings.AllGames
+    ? catalog
+    : catalog.Where(g => g.AppId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) == settings.App).ToList();
+if (games.Count == 0)
 {
     await Console.Error.WriteLineAsync(
-        $"Unknown --app {settings.AppId}. Known: {string.Join(", ", games.Select(g => $"{g.AppId} ({g.Name})"))}");
+        $"Unknown --app {settings.App}. Known: {string.Join(", ", catalog.Select(g => $"{g.AppId} ({g.Name})"))}");
     return 2;
 }
 
@@ -73,7 +88,13 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    var report = await host.Services.GetRequiredService<CollectionRunner>().RunAsync(game, cancellation.Token);
+    if (settings.SeriesOnly)
+    {
+        var series = await host.Services.GetRequiredService<SeriesRunner>().RunAsync(games, cancellation.Token);
+        return series.Failed == 0 ? 0 : 1;
+    }
+
+    var report = await host.Services.GetRequiredService<CollectionRunner>().RunAsync(games[0], cancellation.Token);
     return report.Failed == 0 ? 0 : 1;
 }
 catch (OperationCanceledException) when (cancellation.IsCancellationRequested)

@@ -1,0 +1,601 @@
+{
+  "schemaVersion": 1,
+  "appId": 588650,
+  "name": "Dead Cells",
+  "asOf": "2026-12-22T22:18:39+00:00",
+  "language": "english",
+  "reviewsSince": "2017-05-10",
+  "releaseDate": "2018-08-06",
+  "totals": {
+    "reviews": 52306,
+    "positive": 50410,
+    "negative": 1896,
+    "positivePercent": 96.4
+  },
+  "analysis": null,
+  "complaints": [],
+  "praise": [],
+  "monthly": [
+    {
+      "month": "2017-05",
+      "positive": 1409,
+      "negative": 59
+    },
+    {
+      "month": "2017-06",
+      "positive": 958,
+      "negative": 25
+    },
+    {
+      "month": "2017-07",
+      "positive": 796,
+      "negative": 37
+    },
+    {
+      "month": "2017-08",
+      "positive": 278,
+      "negative": 9
+    },
+    {
+      "month": "2017-09",
+      "positive": 258,
+      "negative": 6
+    },
+    {
+      "month": "2017-10",
+      "positive": 92,
+      "negative": 6
+    },
+    {
+      "month": "2017-11",
+      "positive": 856,
+      "negative": 11
+    },
+    {
+      "month": "2017-12",
+      "positive": 305,
+      "negative": 17
+    },
+    {
+      "month": "2018-01",
+      "positive": 359,
+      "negative": 20
+    },
+    {
+      "month": "2018-02",
+      "positive": 146,
+      "negative": 8
+    },
+    {
+      "month": "2018-03",
+      "positive": 306,
+      "negative": 9
+    },
+    {
+      "month": "2018-04",
+      "positive": 132,
+      "negative": 6
+    },
+    {
+      "month": "2018-05",
+      "positive": 163,
+      "negative": 13
+    },
+    {
+      "month": "2018-06",
+      "positive": 248,
+      "negative": 6
+    },
+    {
+      "month": "2018-07",
+      "positive": 189,
+      "negative": 10
+    },
+    {
+      "month": "2018-08",
+      "positive": 896,
+      "negative": 78
+    },
+    {
+      "month": "2018-09",
+      "positive": 159,
+      "negative": 28
+    },
+    {
+      "month": "2018-10",
+      "positive": 170,
+      "negative": 13
+    },
+    {
+      "month": "2018-11",
+      "positive": 1223,
+      "negative": 14
+    },
+    {
+      "month": "2018-12",
+      "positive": 201,
+      "negative": 22
+    },
+    {
+      "month": "2019-01",
+      "positive": 160,
+      "negative": 20
+    },
+    {
+      "month": "2019-02",
+      "positive": 100,
+      "negative": 3
+    },
+    {
+      "month": "2019-03",
+      "positive": 184,
+      "negative": 9
+    },
+    {
+      "month": "2019-04",
+      "positive": 175,
+      "negative": 15
+    },
+    {
+      "month": "2019-05",
+      "positive": 113,
+      "negative": 9
+    },
+    {
+      "month": "2019-06",
+      "positive": 708,
+      "negative": 11
+    },
+    {
+      "month": "2019-07",
+      "positive": 828,
+      "negative": 16
+    },
+    {
+      "month": "2019-08",
+      "positive": 164,
+      "negative": 6
+    },
+    {
+      "month": "2019-09",
+      "positive": 80,
+      "negative": 5
+    },
+    {
+      "month": "2019-10",
+      "positive": 123,
+      "negative": 2
+    },
+    {
+      "month": "2019-11",
+      "positive": 1031,
+      "negative": 6
+    },
+    {
+      "month": "2019-12",
+      "positive": 826,
+      "negative": 16
+    },
+    {
+      "month": "2020-01",
+      "positive": 523,
+      "negative": 7
+    },
+    {
+      "month": "2020-02",
+      "positive": 945,
+      "negative": 23
+    },
+    {
+      "month": "2020-03",
+      "positive": 605,
+      "negative": 13
+    },
+    {
+      "month": "2020-04",
+      "positive": 528,
+      "negative": 15
+    },
+    {
+      "month": "2020-05",
+      "positive": 437,
+      "negative": 8
+    },
+    {
+      "month": "2020-06",
+      "positive": 400,
+      "negative": 3
+    },
+    {
+      "month": "2020-07",
+      "positive": 616,
+      "negative": 26
+    },
+    {
+      "month": "2020-08",
+      "positive": 627,
+      "negative": 19
+    },
+    {
+      "month": "2020-09",
+      "positive": 343,
+      "negative": 16
+    },
+    {
+      "month": "2020-10",
+      "positive": 240,
+      "negative": 10
+    },
+    {
+      "month": "2020-11",
+      "positive": 502,
+      "negative": 12
+    },
+    {
+      "month": "2020-12",
+      "positive": 382,
+      "negative": 17
+    },
+    {
+      "month": "2021-01",
+      "positive": 630,
+      "negative": 24
+    },
+    {
+      "month": "2021-02",
+      "positive": 661,
+      "negative": 24
+    },
+    {
+      "month": "2021-03",
+      "positive": 332,
+      "negative": 14
+    },
+    {
+      "month": "2021-04",
+      "positive": 359,
+      "negative": 6
+    },
+    {
+      "month": "2021-05",
+      "positive": 303,
+      "negative": 14
+    },
+    {
+      "month": "2021-06",
+      "positive": 396,
+      "negative": 20
+    },
+    {
+      "month": "2021-07",
+      "positive": 421,
+      "negative": 20
+    },
+    {
+      "month": "2021-08",
+      "positive": 354,
+      "negative": 15
+    },
+    {
+      "month": "2021-09",
+      "positive": 356,
+      "negative": 15
+    },
+    {
+      "month": "2021-10",
+      "positive": 259,
+      "negative": 9
+    },
+    {
+      "month": "2021-11",
+      "positive": 855,
+      "negative": 13
+    },
+    {
+      "month": "2021-12",
+      "positive": 693,
+      "negative": 15
+    },
+    {
+      "month": "2022-01",
+      "positive": 1485,
+      "negative": 53
+    },
+    {
+      "month": "2022-02",
+      "positive": 564,
+      "negative": 12
+    },
+    {
+      "month": "2022-03",
+      "positive": 389,
+      "negative": 12
+    },
+    {
+      "month": "2022-04",
+      "positive": 417,
+      "negative": 13
+    },
+    {
+      "month": "2022-05",
+      "positive": 494,
+      "negative": 15
+    },
+    {
+      "month": "2022-06",
+      "positive": 365,
+      "negative": 21
+    },
+    {
+      "month": "2022-07",
+      "positive": 494,
+      "negative": 27
+    },
+    {
+      "month": "2022-08",
+      "positive": 500,
+      "negative": 38
+    },
+    {
+      "month": "2022-09",
+      "positive": 295,
+      "negative": 14
+    },
+    {
+      "month": "2022-10",
+      "positive": 265,
+      "negative": 2
+    },
+    {
+      "month": "2022-11",
+      "positive": 1237,
+      "negative": 23
+    },
+    {
+      "month": "2022-12",
+      "positive": 667,
+      "negative": 26
+    },
+    {
+      "month": "2023-01",
+      "positive": 691,
+      "negative": 18
+    },
+    {
+      "month": "2023-02",
+      "positive": 438,
+      "negative": 13
+    },
+    {
+      "month": "2023-03",
+      "positive": 1112,
+      "negative": 39
+    },
+    {
+      "month": "2023-04",
+      "positive": 561,
+      "negative": 10
+    },
+    {
+      "month": "2023-05",
+      "positive": 442,
+      "negative": 23
+    },
+    {
+      "month": "2023-06",
+      "positive": 331,
+      "negative": 9
+    },
+    {
+      "month": "2023-07",
+      "positive": 555,
+      "negative": 25
+    },
+    {
+      "month": "2023-08",
+      "positive": 396,
+      "negative": 14
+    },
+    {
+      "month": "2023-09",
+      "positive": 319,
+      "negative": 12
+    },
+    {
+      "month": "2023-10",
+      "positive": 373,
+      "negative": 8
+    },
+    {
+      "month": "2023-11",
+      "positive": 662,
+      "negative": 8
+    },
+    {
+      "month": "2023-12",
+      "positive": 491,
+      "negative": 17
+    },
+    {
+      "month": "2024-01",
+      "positive": 461,
+      "negative": 22
+    },
+    {
+      "month": "2024-02",
+      "positive": 278,
+      "negative": 15
+    },
+    {
+      "month": "2024-03",
+      "positive": 514,
+      "negative": 25
+    },
+    {
+      "month": "2024-04",
+      "positive": 331,
+      "negative": 20
+    },
+    {
+      "month": "2024-05",
+      "positive": 420,
+      "negative": 18
+    },
+    {
+      "month": "2024-06",
+      "positive": 360,
+      "negative": 14
+    },
+    {
+      "month": "2024-07",
+      "positive": 411,
+      "negative": 21
+    },
+    {
+      "month": "2024-08",
+      "positive": 435,
+      "negative": 22
+    },
+    {
+      "month": "2024-09",
+      "positive": 353,
+      "negative": 25
+    },
+    {
+      "month": "2024-10",
+      "positive": 356,
+      "negative": 15
+    },
+    {
+      "month": "2024-11",
+      "positive": 261,
+      "negative": 12
+    },
+    {
+      "month": "2024-12",
+      "positive": 437,
+      "negative": 18
+    },
+    {
+      "month": "2025-01",
+      "positive": 384,
+      "negative": 28
+    },
+    {
+      "month": "2025-02",
+      "positive": 296,
+      "negative": 12
+    },
+    {
+      "month": "2025-03",
+      "positive": 336,
+      "negative": 24
+    },
+    {
+      "month": "2025-04",
+      "positive": 257,
+      "negative": 13
+    },
+    {
+      "month": "2025-05",
+      "positive": 399,
+      "negative": 15
+    },
+    {
+      "month": "2025-06",
+      "positive": 293,
+      "negative": 14
+    },
+    {
+      "month": "2025-07",
+      "positive": 450,
+      "negative": 25
+    },
+    {
+      "month": "2025-08",
+      "positive": 274,
+      "negative": 10
+    },
+    {
+      "month": "2025-09",
+      "positive": 282,
+      "negative": 16
+    },
+    {
+      "month": "2025-10",
+      "positive": 265,
+      "negative": 4
+    },
+    {
+      "month": "2025-11",
+      "positive": 213,
+      "negative": 11
+    },
+    {
+      "month": "2025-12",
+      "positive": 293,
+      "negative": 21
+    },
+    {
+      "month": "2026-01",
+      "positive": 297,
+      "negative": 19
+    },
+    {
+      "month": "2026-02",
+      "positive": 244,
+      "negative": 9
+    },
+    {
+      "month": "2026-03",
+      "positive": 353,
+      "negative": 14
+    },
+    {
+      "month": "2026-04",
+      "positive": 233,
+      "negative": 10
+    },
+    {
+      "month": "2026-05",
+      "positive": 220,
+      "negative": 4
+    },
+    {
+      "month": "2026-06",
+      "positive": 284,
+      "negative": 9
+    },
+    {
+      "month": "2026-07",
+      "positive": 272,
+      "negative": 18
+    },
+    {
+      "month": "2026-08",
+      "positive": 291,
+      "negative": 16
+    },
+    {
+      "month": "2026-09",
+      "positive": 276,
+      "negative": 15
+    },
+    {
+      "month": "2026-10",
+      "positive": 272,
+      "negative": 18
+    },
+    {
+      "month": "2026-11",
+      "positive": 214,
+      "negative": 13
+    },
+    {
+      "month": "2026-12",
+      "positive": 149,
+      "negative": 6,
+      "partial": true
+    }
+  ]
+}

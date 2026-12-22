@@ -9,8 +9,7 @@ namespace GameLens.Collector;
 
 [JsonSerializable(typeof(Review))]
 [JsonSerializable(typeof(CollectionManifest))]
-[JsonSerializable(typeof(IReadOnlyList<MonthlyScore>))]
-[JsonSerializable(typeof(List<GameEntry>))]
+[JsonSerializable(typeof(MonthlySeries))]
 internal sealed partial class CollectorJsonContext : JsonSerializerContext;
 
 internal static class CollectorJson

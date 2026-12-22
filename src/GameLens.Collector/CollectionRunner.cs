@@ -33,6 +33,7 @@ internal sealed partial class CollectionRunner(
         var plan = MonthPlanner.Plan(game.ReviewsSince, now);
 
         var store = new ReviewStore(settings.OutputDirectory, game.AppId);
+        store.EnsureRawDirectory();
         var manifest = LoadManifestOrNew(store);
         manifest.AppId = game.AppId.Value;
         manifest.Game = game.Name;
@@ -88,7 +89,7 @@ internal sealed partial class CollectionRunner(
                 manifest.Months[partition.Key] = KeepPreviousCountsOnFailure(record, manifest.Months.GetValueOrDefault(partition.Key));
                 await store.SaveManifestAsync(manifest, ct).ConfigureAwait(false);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // A disk hiccup must not abort every other month. The in-memory manifest keeps the
                 // record and the next save (next month, or the end of the run) writes it.
@@ -101,8 +102,16 @@ internal sealed partial class CollectionRunner(
         }).ConfigureAwait(false);
 
         await store.SaveManifestAsync(manifest, cancellationToken).ConfigureAwait(false);   // final, authoritative save
-        var series = BuildSeries(plan, manifest);
-        await store.SaveMonthlyAsync(series, cancellationToken).ConfigureAwait(false);
+        if (failed == 0)
+        {
+            await store.SaveMonthlyAsync(new MonthlySeries(now, BuildSeries(plan, manifest)), cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            // A series with a failed month is wrong either way: stale counts labelled with a newer
+            // asOf, or a missing month the chart would silently join. Keep the previous file.
+            LogSeriesKept(failed);
+        }
 
         var report = new CollectionReport(plan.Count, plan.Count - pending.Count, pending.Count - failed, failed, reviews,
             time.GetElapsedTime(started));
@@ -142,10 +151,12 @@ internal sealed partial class CollectionRunner(
 
     private static List<MonthlyScore> BuildSeries(IReadOnlyList<MonthPartition> plan, CollectionManifest manifest) =>
         [.. plan
-            .Select(p => manifest.Months.GetValueOrDefault(p.Key))
-            .Zip(plan, (record, p) => (record, p.Key))
-            .Where(x => x.record is { Positive: not null, Negative: not null })
-            .Select(x => new MonthlyScore(x.Key, x.record!.Positive!.Value, x.record.Negative!.Value))];
+            .Where(p => manifest.Months.GetValueOrDefault(p.Key) is { Positive: not null, Negative: not null })
+            .Select(p =>
+            {
+                var record = manifest.Months[p.Key];
+                return new MonthlyScore(p.Key, record.Positive!.Value, record.Negative!.Value, Partial: p.IsOpen);
+            })];
 
     [LoggerMessage(Level = LogLevel.Information,
         Message = "{Game}: {Months} months, {Skipped} already complete, {Pending} to collect, {Parallelism} at a time")]
@@ -153,6 +164,9 @@ internal sealed partial class CollectionRunner(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Month}: {Collected} reviews (Steam expected {Expected}) in {Pages} pages")]
     private partial void LogPartitionDone(string month, int collected, int? expected, int pages);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Failed} months failed: previous monthly.json kept; run again to retry")]
+    private partial void LogSeriesKept(int failed);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Month}: failed after retries: {Error}")]
     private partial void LogPartitionFailed(string month, string error);

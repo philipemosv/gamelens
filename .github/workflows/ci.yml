@@ -36,3 +36,32 @@ jobs:
 
       - name: Test
         run: dotnet test --no-build --configuration Release
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # npm ci installs exactly what package-lock.json says, like a locked restore.
+      - name: Install
+        run: npm ci
+
+      - name: Check formatting
+        run: npx prettier --check .
+
+      # Contract tests read ../contracts and public/data, so the published JSON is checked too.
+      - name: Test
+        run: npx ng test --watch=false
+
+      - name: Build
+        run: npx ng build

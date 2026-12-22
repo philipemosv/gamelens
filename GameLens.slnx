@@ -2,11 +2,14 @@
   <Folder Name="/src/">
     <Project Path="src/GameLens.Collector/GameLens.Collector.csproj" />
     <Project Path="src/GameLens.Core/GameLens.Core.csproj" />
+    <Project Path="src/GameLens.Publisher/GameLens.Publisher.csproj" />
+    <Project Path="src/GameLens.Publishing/GameLens.Publishing.csproj" />
     <Project Path="src/GameLens.Steam/GameLens.Steam.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/GameLens.Collector.Tests/GameLens.Collector.Tests.csproj" />
     <Project Path="tests/GameLens.Core.Tests/GameLens.Core.Tests.csproj" />
+    <Project Path="tests/GameLens.Publishing.Tests/GameLens.Publishing.Tests.csproj" />
     <Project Path="tests/GameLens.Steam.Tests/GameLens.Steam.Tests.csproj" />
   </Folder>
 </Solution>

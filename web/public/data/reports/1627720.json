@@ -1,0 +1,221 @@
+{
+  "schemaVersion": 1,
+  "appId": 1627720,
+  "name": "Lies of P",
+  "asOf": "2026-12-22T22:18:39+00:00",
+  "language": "english",
+  "reviewsSince": "2023-09-18",
+  "releaseDate": "2023-09-18",
+  "totals": {
+    "reviews": 38552,
+    "positive": 35926,
+    "negative": 2626,
+    "positivePercent": 93.2
+  },
+  "analysis": null,
+  "complaints": [],
+  "praise": [],
+  "monthly": [
+    {
+      "month": "2023-09",
+      "positive": 3514,
+      "negative": 287
+    },
+    {
+      "month": "2023-10",
+      "positive": 2913,
+      "negative": 166
+    },
+    {
+      "month": "2023-11",
+      "positive": 3413,
+      "negative": 98
+    },
+    {
+      "month": "2023-12",
+      "positive": 1541,
+      "negative": 91
+    },
+    {
+      "month": "2024-01",
+      "positive": 1451,
+      "negative": 65
+    },
+    {
+      "month": "2024-02",
+      "positive": 812,
+      "negative": 58
+    },
+    {
+      "month": "2024-03",
+      "positive": 776,
+      "negative": 53
+    },
+    {
+      "month": "2024-04",
+      "positive": 708,
+      "negative": 54
+    },
+    {
+      "month": "2024-05",
+      "positive": 572,
+      "negative": 39
+    },
+    {
+      "month": "2024-06",
+      "positive": 488,
+      "negative": 32
+    },
+    {
+      "month": "2024-07",
+      "positive": 905,
+      "negative": 86
+    },
+    {
+      "month": "2024-08",
+      "positive": 600,
+      "negative": 62
+    },
+    {
+      "month": "2024-09",
+      "positive": 510,
+      "negative": 32
+    },
+    {
+      "month": "2024-10",
+      "positive": 402,
+      "negative": 29
+    },
+    {
+      "month": "2024-11",
+      "positive": 484,
+      "negative": 33
+    },
+    {
+      "month": "2024-12",
+      "positive": 545,
+      "negative": 37
+    },
+    {
+      "month": "2025-01",
+      "positive": 554,
+      "negative": 46
+    },
+    {
+      "month": "2025-02",
+      "positive": 599,
+      "negative": 31
+    },
+    {
+      "month": "2025-03",
+      "positive": 938,
+      "negative": 67
+    },
+    {
+      "month": "2025-04",
+      "positive": 636,
+      "negative": 43
+    },
+    {
+      "month": "2025-05",
+      "positive": 527,
+      "negative": 60
+    },
+    {
+      "month": "2025-06",
+      "positive": 2356,
+      "negative": 181
+    },
+    {
+      "month": "2025-07",
+      "positive": 1644,
+      "negative": 107
+    },
+    {
+      "month": "2025-08",
+      "positive": 885,
+      "negative": 74
+    },
+    {
+      "month": "2025-09",
+      "positive": 614,
+      "negative": 33
+    },
+    {
+      "month": "2025-10",
+      "positive": 447,
+      "negative": 32
+    },
+    {
+      "month": "2025-11",
+      "positive": 863,
+      "negative": 38
+    },
+    {
+      "month": "2025-12",
+      "positive": 605,
+      "negative": 52
+    },
+    {
+      "month": "2026-01",
+      "positive": 743,
+      "negative": 79
+    },
+    {
+      "month": "2026-02",
+      "positive": 421,
+      "negative": 35
+    },
+    {
+      "month": "2026-03",
+      "positive": 504,
+      "negative": 41
+    },
+    {
+      "month": "2026-04",
+      "positive": 424,
+      "negative": 41
+    },
+    {
+      "month": "2026-05",
+      "positive": 462,
+      "negative": 116
+    },
+    {
+      "month": "2026-06",
+      "positive": 513,
+      "negative": 58
+    },
+    {
+      "month": "2026-07",
+      "positive": 510,
+      "negative": 48
+    },
+    {
+      "month": "2026-08",
+      "positive": 517,
+      "negative": 53
+    },
+    {
+      "month": "2026-09",
+      "positive": 527,
+      "negative": 68
+    },
+    {
+      "month": "2026-10",
+      "positive": 432,
+      "negative": 43
+    },
+    {
+      "month": "2026-11",
+      "positive": 343,
+      "negative": 35
+    },
+    {
+      "month": "2026-12",
+      "positive": 228,
+      "negative": 23,
+      "partial": true
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameLens.Core\GameLens.Core.csproj" />
+    <ProjectReference Include="..\GameLens.Publishing\GameLens.Publishing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\games.json" Link="games.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

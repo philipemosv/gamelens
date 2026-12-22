@@ -1,8 +1,0 @@
-[
-  { "name": "Elden Ring",     "appId": 1245620, "reviewsSince": "2022-02-24" },
-  { "name": "Hollow Knight",  "appId": 367520,  "reviewsSince": "2017-02-24" },
-  { "name": "Sekiro",         "appId": 814380,  "reviewsSince": "2019-03-21" },
-  { "name": "Hades",          "appId": 1145360, "reviewsSince": "2019-12-10" },
-  { "name": "Dead Cells",     "appId": 588650,  "reviewsSince": "2017-05-10" },
-  { "name": "Lies of P",      "appId": 1627720, "reviewsSince": "2023-09-18" }
-]

@@ -106,3 +106,49 @@ My first answers, then the corrected version.
    Missing the key point: the other five **also pause** (shared `SteamThrottleGate`), even without a 429; otherwise they keep sending at 5/s and get throttled too. With an explicit `Retry-After` there is **no jitter**: we wait exactly what Steam asked. Jitter only applies to exponential backoff. What spreads the workers when they all wake up is the token bucket (5 tokens, then one every 200 ms).
 4. **Power cut mid-run: why no half-written file?** *(Not answered.)* Each month is written to `.tmp` and renamed at the end; a rename is atomic. Leftover `.tmp` files are ignored. On the next run, complete closed months are skipped; missing, failed and the open month are collected again.
 5. **Steam says 1,566, we collected 1,565. Complete? And 400?** *(Right.)* Accepted shortfall is max(5, 1%). 400 of 2,500 is `Failed` and recollected next run, and a truncated result never overwrites an existing good file.
+
+## Stage 2: screens from local JSON (data contract, Angular, accessible chart)
+
+### The data contract as a bulletin board
+- The back end pins finished results on a board (`web/public/data/*.json`); the front end only reads the board. Neither knows how the other works.
+- .NET comparison: like a public DTO of an API, versioned (`schemaVersion`). Changing it breaks clients, so it is changed on purpose, with a new version.
+- In stage 6 the board becomes an API returning the same JSON. The front end keeps the same `GameDataService` and only the base URL changes.
+
+### Deterministic output
+- Same input, same bytes. Fixed property order, fixed formatting, and no "now" from the clock (`asOf` comes from the data).
+- Why: Git shows a diff only when the data really changed, and golden-file tests can compare byte for byte.
+- SQL Server comparison: like an `ORDER BY` on every query you compare. Without it, two identical result sets can come back in a different order.
+
+### Runtime validation of JSON
+- TypeScript interfaces disappear when compiled to JavaScript; `http.get<Report>()` only *claims* the type. If the file is wrong, the error shows up later as `undefined` deep in a template.
+- `parseReport` checks each field once, at the border, and fails with a clear message. Same idea as validating an incoming message from RabbitMQ before handling it, instead of trusting the producer.
+
+### The open month
+- The current month is still growing. It is flagged `partial`, drawn dashed, and left out of the headline label, so a month with 10 days of data is not read as a real drop or spike.
+
+### Signals and zoneless Angular
+- A signal is a value that knows who reads it. When it changes, Angular updates only what depends on it.
+- Before, Zone.js patched every browser event and asked "did anything change?" after each one. Zoneless drops that patching: smaller bundle, fewer surprises.
+- .NET comparison: close to `INotifyPropertyChanged`, but dependencies are tracked automatically (`computed` re-runs only when what it read changes).
+
+### Accessible combobox
+- A text field plus a list of suggestions, following the WAI-ARIA combobox pattern: `role="combobox"`, `aria-expanded`, `aria-activedescendant` points at the highlighted option, arrow keys move, Enter selects, Escape closes.
+- Focus stays in the text field the whole time; the list only shows which option is active. Screen readers announce it through `aria-activedescendant`.
+
+### Accessible chart
+- A picture is useless to a screen reader, so the chart offers three alternatives: a short text summary (range, highest, lowest, latest), keyboard reading month by month with a live region, and a full data table.
+- One measure per y axis. Two different measures (% and count) get two charts that share the x axis.
+- Check colors with a tool (contrast ratios), and look at a real render: tests check numbers, not whether labels collide.
+
+### Interview check (stage 2)
+My first answers, then the corrected version.
+
+1. **How does the front end know what to show, and what changes in stage 6?** *(I said: the Publisher stores what was processed and the front reads it; stage 6 will need a loading state.)*
+   Right on the first part: the Publisher pins `games.json` and `reports/{appId}.json` on the board and the front reads only that, following `reportPath` from the index. The loading state already exists: fetching a static file is just as asynchronous as calling an API. In stage 6 only the base URL in `GameDataService` changes; the API returns the same contract v1, so components, parser and tests stay the same.
+2. **Why `parseReport` if TypeScript already has the `Report` interface?** *(Right.)* Types are erased when compiled to JavaScript; `http.get<Report>()` only claims the type. Without validation a renamed field shows up later as `undefined` in a template or `NaN` in the chart, far from the cause. The parser fails at the border with a clear message, the page shows an error, and an unknown `schemaVersion` is refused.
+3. **Why two stacked charts instead of one with two y axes?** *(I said: one shows the total, the other the monthly trend.)*
+   Not quite: both charts are per month. The reason is **different units**: a percentage (0 to 100) and a count (up to 20,000). On a dual-axis chart each scale is arbitrary, so where the line crosses the bars and how tall one looks next to the other mean nothing and can be tuned to tell any story. Two charts sharing the month axis keep the months aligned without that false comparison.
+4. **Dec 1st, one negative review: December is at 0%. How is it drawn?** *(I said: as partial, because the month is not over.)*
+   Right, and the details matter: dashed link, hollow marker, lighter bar, "(so far)" in the tooltip and table. Also, the partial month is **left out of the y axis range** (otherwise the axis would stretch to 0% and flatten the real history); its marker is clamped to the bottom edge. It is also skipped by the end label and the screen-reader summary.
+5. **Why does it matter that two Publisher runs produce the same bytes?** *(I said: it is idempotent and avoids publishing the same report twice.)*
+   Close. The precise word is **deterministic**: same input, same bytes (fixed field order and formatting, `asOf` from the data, never the clock). Idempotent describes the effect: running it again changes nothing. Why it matters: a diff in Git always means real data changed (no noise commits); golden-file tests can compare byte for byte; and `WriteIfChanged` can tell "0 changed" honestly.

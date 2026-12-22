@@ -482,4 +482,4 @@ $RECYCLE.BIN/
 *.swp
 
 # Collected Steam data (review text is never committed)
-data/
+/data/
