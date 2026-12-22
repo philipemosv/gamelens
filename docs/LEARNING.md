@@ -139,3 +139,16 @@ My first answers, then the corrected version.
 - A picture is useless to a screen reader, so the chart offers three alternatives: a short text summary (range, highest, lowest, latest), keyboard reading month by month with a live region, and a full data table.
 - One measure per y axis. Two different measures (% and count) get two charts that share the x axis.
 - Check colors with a tool (contrast ratios), and look at a real render: tests check numbers, not whether labels collide.
+
+### Interview check (stage 2)
+My first answers, then the corrected version.
+
+1. **How does the front end know what to show, and what changes in stage 6?** *(I said: the Publisher stores what was processed and the front reads it; stage 6 will need a loading state.)*
+   Right on the first part: the Publisher pins `games.json` and `reports/{appId}.json` on the board and the front reads only that, following `reportPath` from the index. The loading state already exists: fetching a static file is just as asynchronous as calling an API. In stage 6 only the base URL in `GameDataService` changes; the API returns the same contract v1, so components, parser and tests stay the same.
+2. **Why `parseReport` if TypeScript already has the `Report` interface?** *(Right.)* Types are erased when compiled to JavaScript; `http.get<Report>()` only claims the type. Without validation a renamed field shows up later as `undefined` in a template or `NaN` in the chart, far from the cause. The parser fails at the border with a clear message, the page shows an error, and an unknown `schemaVersion` is refused.
+3. **Why two stacked charts instead of one with two y axes?** *(I said: one shows the total, the other the monthly trend.)*
+   Not quite: both charts are per month. The reason is **different units**: a percentage (0 to 100) and a count (up to 20,000). On a dual-axis chart each scale is arbitrary, so where the line crosses the bars and how tall one looks next to the other mean nothing and can be tuned to tell any story. Two charts sharing the month axis keep the months aligned without that false comparison.
+4. **Dec 1st, one negative review: December is at 0%. How is it drawn?** *(I said: as partial, because the month is not over.)*
+   Right, and the details matter: dashed link, hollow marker, lighter bar, "(so far)" in the tooltip and table. Also, the partial month is **left out of the y axis range** (otherwise the axis would stretch to 0% and flatten the real history); its marker is clamped to the bottom edge. It is also skipped by the end label and the screen-reader summary.
+5. **Why does it matter that two Publisher runs produce the same bytes?** *(I said: it is idempotent and avoids publishing the same report twice.)*
+   Close. The precise word is **deterministic**: same input, same bytes (fixed field order and formatting, `asOf` from the data, never the clock). Idempotent describes the effect: running it again changes nothing. Why it matters: a diff in Git always means real data changed (no noise commits); golden-file tests can compare byte for byte; and `WriteIfChanged` can tell "0 changed" honestly.
