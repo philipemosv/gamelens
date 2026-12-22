@@ -74,10 +74,16 @@ internal sealed class PartitionCollector(ISteamReviewClient steam, TimeProvider 
             cursor = page.NextCursor;
         }
 
-        await writer.CompleteAsync().ConfigureAwait(false);
-
         var expected = summary?.TotalReviews;
         var incomplete = !partition.IsOpen && expected is { } total && collected < total - Tolerance(total);
+
+        // Only a good result replaces the month's file. An incomplete one is discarded (disposing
+        // the writer deletes the .tmp), so a previously complete file is never overwritten by a
+        // truncated re-collection.
+        if (!incomplete)
+        {
+            await writer.CompleteAsync().ConfigureAwait(false);
+        }
 
         return new PartitionRecord(
             // A closed month far below Steam's count probably ended early: mark it Failed so the

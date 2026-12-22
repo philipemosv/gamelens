@@ -289,4 +289,20 @@ public sealed class CollectionRunnerTests : IDisposable
         Assert.Equal(0, report.Failed);
         Assert.Equal(PartitionStatus.Complete, Manifest().Months["2019-04"].Status);
     }
+
+    [Fact]
+    public async Task Run_ATruncatedRecollection_NeverOverwritesAGoodFile()
+    {
+        _steam.WithMonth("2019-04", ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+        await RunAsync();
+
+        // The manifest is rebuilt (e.g. it was corrupt), so April is collected again, and this
+        // time Steam ends the cursor early.
+        File.Delete(Path.Combine(GameDir, "manifest.json"));
+        _steam.WithMonth("2019-04", expectedTotal: 2500, ["a"]);
+        await RunAsync();
+
+        Assert.Equal(PartitionStatus.Failed, Manifest().Months["2019-04"].Status);
+        Assert.Equal(10, ReadIds("2019-04").Length);   // the good file is still there
+    }
 }

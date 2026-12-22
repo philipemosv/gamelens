@@ -91,6 +91,12 @@ Minor: a failed re-run keeps the previous counts (the chart keeps the month); te
 
 Not changed: no fsync before rename (only matters on power loss for a local tool).
 
+### D-016: Fixes from the first automated Claude review (PR #3)
+- **Important, missed by both the main agent and the `reviewer`:** the rename to the final file happened before the "incomplete" check, so a truncated re-collection of a previously complete month would overwrite the good file. Now an incomplete result is discarded and the existing file stays.
+- A Portuguese word ("porteiro") had slipped into a code comment, against the English-only rule.
+- An I/O error while saving the manifest no longer aborts every month; the record stays in memory and the final save writes it.
+- Lesson: three reviewers with different contexts (author, `reviewer` subagent, PR action) found different things. The PR review is worth its token cost.
+
 ### AI mistakes and fixes (stage 1)
 - **Assumed `TokenBucketRateLimiter.TryReplenish` adds a fixed number of tokens per call in manual mode.** Tests timed out. Reading the .NET source showed manual mode adds tokens based on real elapsed time, so a fake clock cannot drive it. Switched to automatic replenishment and real-time tests with a fast rate.
 - **`System.Text.Json` escaped `+` as `\u002B`** in the request JSON. Valid JSON, but not what was verified by hand. Switched the request serializer to relaxed escaping so the request matches the tested format.

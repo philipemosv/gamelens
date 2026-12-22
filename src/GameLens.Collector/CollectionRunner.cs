@@ -88,12 +88,19 @@ internal sealed partial class CollectionRunner(
                 manifest.Months[partition.Key] = KeepPreviousCountsOnFailure(record, manifest.Months.GetValueOrDefault(partition.Key));
                 await store.SaveManifestAsync(manifest, ct).ConfigureAwait(false);
             }
+            catch (IOException ex)
+            {
+                // A disk hiccup must not abort every other month. The in-memory manifest keeps the
+                // record and the next save (next month, or the end of the run) writes it.
+                LogManifestSaveFailed(ex.Message);
+            }
             finally
             {
                 manifestLock.Release();
             }
         }).ConfigureAwait(false);
 
+        await store.SaveManifestAsync(manifest, cancellationToken).ConfigureAwait(false);   // final, authoritative save
         var series = BuildSeries(plan, manifest);
         await store.SaveMonthlyAsync(series, cancellationToken).ConfigureAwait(false);
 
@@ -149,6 +156,9 @@ internal sealed partial class CollectionRunner(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Month}: failed after retries: {Error}")]
     private partial void LogPartitionFailed(string month, string error);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not save the manifest, will retry with the next month: {Error}")]
+    private partial void LogManifestSaveFailed(string error);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Ignoring unreadable manifest {Path}: {Error}")]
     private partial void LogCorruptManifest(string path, string error);

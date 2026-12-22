@@ -6,7 +6,7 @@ public sealed class SteamOptions
 
     public Uri BaseAddress { get; set; } = new("https://api.steampowered.com/");
 
-    /// <summary>Sustained request rate shared by all workers (the "porteiro").</summary>
+    /// <summary>Sustained request rate shared by all workers and retries (the token bucket).</summary>
     public double RequestsPerSecond { get; set; } = 5;
 
     /// <summary>Tokens available at once; allows a short burst after an idle moment.</summary>
