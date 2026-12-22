@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GameLens.Core/GameLens.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GameLens.Core.Tests/GameLens.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,115 @@
+# GameLens: what players complain about and praise
+
+- Repository: `gamelens`. Display name: GameLens.
+- Repository description: `AI-powered summary of what players praise and complain about in Steam reviews. .NET, Angular and AWS.`
+
+This file is the project's starting point. Read it in full before proposing anything.
+It is the English version of the original Portuguese brief (first commit), updated with the corrections reviewed in stage 0 (see `docs/DECISIONS.md`).
+
+## 1. Goal
+
+A person types a game's name, sees suggestions while typing, and opens a report with the themes players most **complain about** and **praise** in Steam reviews.
+
+It is also a portfolio project for job interviews. It needs an online demo and must show AI, cloud, messaging, concurrency and a database designed with performance in mind.
+
+## 2. Who is developing
+
+- Philipe, senior .NET developer (C#, ASP.NET Core, Angular, EF Core, SQL Server).
+- Knows very little about cloud. Has only done a basic deploy on Azure.
+- Messaging: has debugged event flows and used RabbitMQ in a personal project.
+
+## 3. How to work with me (applies to every stage)
+
+1. One stage at a time. Do not start the next one until I ask.
+2. **Before coding**, explain the stage's new concepts in plain language: what it is, what problem it solves, why we chose it and what the alternative would be. Compare with what I already know (.NET, SQL Server, RabbitMQ).
+3. Show the plan and wait for my approval.
+4. Small steps. Before each command that creates something on AWS, say what it creates, how much it may cost and how to delete it.
+5. **After coding**, ask me 3 to 5 questions the way an interviewer would, and correct my answers.
+6. Record what was explained in `docs/LEARNING.md` and decisions in `docs/DECISIONS.md`, including when the AI was wrong and how it was fixed.
+7. If unsure about a service, limit or price, check the official documentation. Do not guess.
+8. Never put keys or passwords in code or in the chat. I configure credentials myself.
+
+Conversation is in Portuguese; everything written to the repository (code, docs, names, commits) is in English.
+
+## 4. AI-assisted development flow
+
+Issue → architecture → implementation → code review → change record → CI → deploy.
+
+- Short `CLAUDE.md` at the root: standards, build and test commands, and the rules from section 3.
+- Versioned subagents in `.claude/agents/`:
+  - `architect` (model: opus, read-only: no edit, write or shell tools): evaluates the design before implementation.
+  - `reviewer` (model: sonnet, no edit/write tools; has shell to run `git diff` and tests, so read-only is enforced by instructions, not by a hard lock): looks for bugs, security flaws, missing tests and hidden cost.
+- All work on a branch with a Pull Request, even as a solo developer.
+- Automatic review on every PR with Claude Code GitHub Actions (`/install-github-app`). Costs tokens per PR.
+- **Change record:** the PR description, plus an entry in `docs/DECISIONS.md` whenever a decision was made. No separate changelog.
+- The product's AI has its own evaluation: a set of reviews labeled by me to measure whether the themes are right.
+
+## 5. Screens
+
+Clean look, light background, one accent color (#2447D8), text #111827 and #4B5563, Space Grotesk for headings and Inter for body text.
+
+1. **Search:** title "What do players think?", one line of explanation and a single text field.
+2. **Typing:** suggestions appear below the field, with the game's name and total reviews.
+3. **Report:** game name, total and percentage of positive reviews, two columns ("Complaints" and "Praise") with three themes each, and a notice when the report is still partial. Below, a **chart of the positive percentage over time**, per month, to see whether the game launched badly and improved.
+4. Footer: "Public Steam data. Not affiliated with Valve."
+
+Initial games: Elden Ring, Hollow Knight, Sekiro, Hades, Dead Cells, Lies of P (about 2.7 million reviews in total; start with English reviews only).
+
+## 6. Steam API (tested on 2026-12-22)
+
+`GET https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/?input_json=...`
+
+- Parameters: `appid`, `languages` (list; empty = English), `purchase_type` (1 = all), `filter` (0 helpful, 1 recent, 2 updated), `review_type` (0 all, 1 positive, 2 negative), `num_per_page` (max 100), `cursor`, `date_range_start` and `date_range_end` (both together), `filter_offtopic_activity`.
+- Response: `query_summary` (first page only), `reviews`, `cursor`, `total_matching`.
+- The key is optional on this endpoint. HTTP 429 = limit reached. The exact limit was not found.
+- Measured: 4,000 recent Sekiro reviews in 22 s sequentially. Partitioned by month (6 partitions in parallel), 3,740 in 4.1 s, no duplicates.
+- Quality: 43% of reviews have fewer than 30 characters; 28% have 100 or more. Filter before spending on AI.
+- Terms: https://steamcommunity.com/dev/apiterms (100,000 calls per day). **Read them before stage 4** (first public demo), especially about storing and displaying user-written review text.
+- Chart over time: `https://store.steampowered.com/appreviewhistogram/{appid}` returns positive and negative counts per month in one call (tested on 2026-12-22 with No Man's Sky, appid 275850: 125 months). **Undocumented** and may change. Documented alternative, not yet tested for this: `GetAppReviews` with `date_range` and `total_matching`, two calls per month. Hide it behind an interface.
+- Store from each review starting in stage 1: review id, date, language and hours played. **Do not store the author's Steam id** or any other data that identifies the person (playtime comes inside the `author` object; keep only the number).
+- Game list: `IStoreService/GetAppList` requires a free key. For the six initial games, suggestions can be a static JSON file, so no key is needed until the catalog opens up.
+
+## 7. Target architecture on AWS (designed, not yet tested)
+
+```
+Browser → CloudFront + S3 (site, suggestions and finished reports)
+        → API Gateway + Lambda (requests an analysis, shows progress)
+             → SQS (requests) → planner Lambda (splits by language and month)
+             → SQS + dead-letter queue → collector Lambda (max. 5 concurrent) → Steam API
+             → S3 (raw data) → SQS → filter + embeddings Lambda (Bedrock, Titan Text Embeddings V2)
+             → Aurora Serverless v2 (PostgreSQL + pgvector)
+             → last chunk completed → summary Lambda (Claude Haiku on Bedrock)
+```
+
+Decisions to keep cost down: Lambdas outside a VPC (no NAT Gateway), database through the RDS Data API, database pauses when idle (scales to 0 ACU; resuming takes up to ~15 s, so callers need retry logic), no Redis. Infrastructure in CDK with C#. CloudWatch for logs and metrics.
+
+Open design points (to be settled with the `architect` before the relevant stage):
+
+- **"Last chunk completed" needs a mechanism.** With parallel collectors, two may both think they are last, or none. Options: an atomic counter in the database (`UPDATE ... RETURNING`) or Step Functions. Decide in stage 5.
+- **"Max. 5 concurrent" needs a mechanism.** Lambda reserved concurrency can throttle SQS deliveries and push healthy messages to the dead-letter queue; the SQS event source "maximum concurrency" setting is likely the right one. Verify in the docs in stage 5.
+- **Cost estimate:** the original guess was US$ 5 to 7 per month with few visits. It is **not yet sourced**. Build a per-service estimate from official prices before stage 3. Embedding ~2.7 million reviews is the biggest risk; filtering and sampling are mandatory.
+- **Claude Haiku model version:** pin the exact model id and confirm regional availability in stage 3.
+
+Stack: .NET 10 (Lambda managed runtime `dotnet10`, available since 2026-01-08), Angular, xUnit v3, GitHub Actions with AWS access through OIDC (no long-lived keys; from stage 4 on).
+
+## 8. Stages
+
+Each stage ends with something that can be demonstrated.
+
+| # | Deliverable | What I will learn |
+|---|---|---|
+| 0 | Repository, .NET solution, tests, CI, `CLAUDE.md` and subagents | AI-assisted flow |
+| 1 | Collector running on my machine for 1 game, in parallel by month, saving JSON, plus the monthly series for the chart | Concurrency, cursor pagination, rate limits, retry with backoff |
+| 2 | Angular screens reading local JSON files, with the chart over time | Separating ready-made data from processing |
+| 3 | AWS account with MFA and a budget alert. Filter, embeddings and themes for 1 game, running locally and calling Bedrock | Permissions (IAM), embeddings, LLM, evaluation |
+| 4 | Site and report published (**first online demo**) | S3, CloudFront, CDK |
+| 5 | Collection through queues and Lambdas | SQS, dead-letter queue, idempotency, retries, maximum concurrency |
+| 6 | API, Aurora and pgvector | API Gateway, serverless database, indexes |
+| 7 | All six games, metrics dashboard, AI evaluation in CI, README with the diagram | Observability, cost |
+
+## 9. Future phase (after stage 7, do not start earlier)
+
+1. **Before and after an update:** which themes rose or fell, marking the dates on the chart.
+2. **Ask the reviews:** "does it run well on Steam Deck?", with real excerpts as evidence (vector search). Check the Steam terms on displaying review text first.
+3. **Alerts:** follow a game and be notified when a new complaint appears.
+4. **Compare games** theme by theme.
