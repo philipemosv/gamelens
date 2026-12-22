@@ -39,6 +39,8 @@ internal sealed partial class SeriesRunner(
                 continue;
             }
 
+            // Cost: one request per month (page size 1, retries aside), e.g. 419 requests for five games
+            // with 40 to 119 months each, against ~5,800 pages for a full Elden Ring collection.
             var plan = MonthPlanner.Plan(game.ReviewsSince, now);
             var scores = new MonthlyScore[plan.Count];
             var failedMonths = 0;

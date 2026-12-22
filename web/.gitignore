@@ -42,3 +42,6 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+# Interrupted Publisher writes (atomic tmp + rename)
+/public/data/**/*.tmp
