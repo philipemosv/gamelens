@@ -7,7 +7,7 @@ namespace GameLens.Steam.Tests;
 /// <summary>Replaces the network: returns queued responses and records every request.</summary>
 internal sealed class FakeSteamHandler : HttpMessageHandler
 {
-    private readonly ConcurrentQueue<Func<HttpResponseMessage>> _responses = new();
+    private readonly ConcurrentQueue<Func<CancellationToken, Task<HttpResponseMessage>>> _responses = new();
     private int _calls;
 
     public ConcurrentQueue<Uri> Requests { get; } = new();
@@ -15,7 +15,7 @@ internal sealed class FakeSteamHandler : HttpMessageHandler
 
     public FakeSteamHandler Enqueue(HttpStatusCode status, string json = "{}", TimeSpan? retryAfter = null)
     {
-        _responses.Enqueue(() =>
+        _responses.Enqueue(_ =>
         {
             var response = new HttpResponseMessage(status)
             {
@@ -26,7 +26,18 @@ internal sealed class FakeSteamHandler : HttpMessageHandler
                 response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(delay);
             }
 
-            return response;
+            return Task.FromResult(response);
+        });
+        return this;
+    }
+
+    /// <summary>A request that never answers; only the per-attempt timeout ends it.</summary>
+    public FakeSteamHandler EnqueueHang()
+    {
+        _responses.Enqueue(async ct =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("Unreachable.");
         });
         return this;
     }
@@ -38,7 +49,7 @@ internal sealed class FakeSteamHandler : HttpMessageHandler
         Interlocked.Increment(ref _calls);
         Requests.Enqueue(request.RequestUri!);
         return _responses.TryDequeue(out var next)
-            ? Task.FromResult(next())
+            ? next(cancellationToken)
             : throw new InvalidOperationException($"No response queued for call {Calls}.");
     }
 }

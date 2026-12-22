@@ -12,7 +12,7 @@ namespace GameLens.Steam;
 /// (see <see cref="SteamServiceCollectionExtensions"/>), so this class only builds
 /// requests and maps responses.
 /// </summary>
-internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics) : ISteamReviewClient
+internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics, SteamThrottleGate gate) : ISteamReviewClient
 {
     internal const int PageSize = 100;
 
@@ -41,6 +41,9 @@ internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics) :
     {
         ArgumentException.ThrowIfNullOrEmpty(cursor);
 
+        // If any worker was throttled, every worker waits here before its next page.
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
         using var response = await http.GetAsync(BuildRequestUri(appId, range, cursor), cancellationToken)
             .ConfigureAwait(false);
 
@@ -60,6 +63,11 @@ internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics) :
 
     internal static string BuildRequestUri(SteamAppId appId, DateRange range, string cursor)
     {
+        if (range.End <= range.Start)
+        {
+            throw new ArgumentException("Empty or default date range.", nameof(range));
+        }
+
         var request = new GetAppReviewsRequest(
             Appid: appId.Value,
             Cursor: cursor,

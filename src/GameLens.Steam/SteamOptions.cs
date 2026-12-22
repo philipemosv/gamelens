@@ -21,6 +21,15 @@ public sealed class SteamOptions
     /// <summary>Base delay for exponential backoff: about 1 s, 2 s, 4 s... plus jitter.</summary>
     public TimeSpan RetryBaseDelay { get; set; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// Ceiling for a single wait, including Steam's Retry-After. A misbehaving header cannot park
+    /// the collector for hours.
+    /// </summary>
+    public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>Shared pause after a 429 without Retry-After.</summary>
+    public TimeSpan DefaultThrottlePause { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>Timeout for one HTTP attempt (not for the whole retry sequence).</summary>
     public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(10);
 }

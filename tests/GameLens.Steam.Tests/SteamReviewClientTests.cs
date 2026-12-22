@@ -168,4 +168,43 @@ public sealed class SteamReviewClientTests : IDisposable
             () => Client.GetPageAsync(Sekiro, April2019, "*", TestContext.Current.CancellationToken));
         Assert.Equal(1, _handler.Calls);
     }
+
+    [Fact]
+    public async Task GetPageAsync_A429PausesOtherWorkersToo()
+    {
+        _handler.Enqueue(HttpStatusCode.TooManyRequests, retryAfter: TimeSpan.FromSeconds(30))
+            .EnqueueJson(SteamFixtures.FirstPage)
+            .EnqueueJson(SteamFixtures.FirstPage);
+        var gate = _services.GetRequiredService<SteamThrottleGate>();
+        var ct = TestContext.Current.CancellationToken;
+
+        var throttledWorker = Client.GetPageAsync(Sekiro, April2019, "*", ct);
+        await TestTime.WaitFor(() => gate.Remaining > TimeSpan.Zero);
+
+        var otherWorker = Client.GetPageAsync(Sekiro, April2019, "*", ct);
+        await Task.Delay(50, ct);
+        Assert.Equal(1, _handler.Calls);          // the other worker did not send anything
+
+        await _time.AdvanceUntilDone(Task.WhenAll(throttledWorker, otherWorker).ContinueWith(_ => 0, ct), TimeSpan.FromSeconds(1));
+        Assert.Equal(3, _handler.Calls);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_RetriesWhenAnAttemptTimesOut()
+    {
+        _handler.EnqueueHang().EnqueueJson(SteamFixtures.FirstPage);
+
+        var page = await _time.AdvanceUntilDone(
+            Client.GetPageAsync(Sekiro, April2019, "*", TestContext.Current.CancellationToken),
+            step: TimeSpan.FromSeconds(2));
+
+        Assert.Equal(2, page.Reviews.Count);
+        Assert.Equal(2, _handler.Calls);
+    }
+
+    [Fact]
+    public void BuildRequestUri_RejectsADefaultRange()
+    {
+        Assert.Throws<ArgumentException>(() => SteamReviewClient.BuildRequestUri(Sekiro, default, "*"));
+    }
 }

@@ -58,12 +58,20 @@ internal sealed class ReviewStore
     private static async Task WriteAtomicallyAsync(string path, Func<Stream, Task> write)
     {
         var temp = path + ".tmp";
-        await using (var stream = File.Create(temp))
+        try
         {
-            await write(stream).ConfigureAwait(false);
-        }
+            await using (var stream = File.Create(temp))
+            {
+                await write(stream).ConfigureAwait(false);
+            }
 
-        File.Move(temp, path, overwrite: true);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            // Only left behind if the write was cancelled or failed.
+            File.Delete(temp);
+        }
     }
 }
 

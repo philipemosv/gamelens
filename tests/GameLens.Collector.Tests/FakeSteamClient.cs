@@ -20,13 +20,16 @@ internal sealed class FakeSteamClient : ISteamReviewClient
     public TimeSpan Latency { get; set; } = TimeSpan.Zero;
 
     /// <summary>A month whose reviews come in pages; page N's cursor is "c{N}".</summary>
-    public FakeSteamClient WithMonth(string month, params string[][] pagesOfIds)
+    public FakeSteamClient WithMonth(string month, params string[][] pagesOfIds) => WithMonth(month, null, pagesOfIds);
+
+    /// <summary>Same, but Steam's summary claims <paramref name="expectedTotal"/> reviews.</summary>
+    public FakeSteamClient WithMonth(string month, int? expectedTotal, params string[][] pagesOfIds)
     {
         _months[month] = cursor =>
         {
             var index = cursor == "*" ? 0 : int.Parse(cursor[1..], System.Globalization.CultureInfo.InvariantCulture);
             var ids = index < pagesOfIds.Length ? pagesOfIds[index] : [];
-            var total = pagesOfIds.Sum(p => p.Length);
+            var total = expectedTotal ?? pagesOfIds.Sum(p => p.Length);
             return new ReviewPage(
                 [.. ids.Select(id => NewReview(id, month))],
                 $"c{index + 1}",
@@ -48,6 +51,20 @@ internal sealed class FakeSteamClient : ISteamReviewClient
         return this;
     }
 
+    /// <summary>Fresh cursors forever, but always the same review.</summary>
+    public FakeSteamClient WithDuplicateLoop(string month)
+    {
+        var next = 0;
+        _months[month] = _ => new ReviewPage([NewReview("dup", month)], $"c{Interlocked.Increment(ref next)}", null);
+        return this;
+    }
+
+    /// <summary>
+    /// Holds each request until this many are in flight (or 2 s pass), making the parallelism
+    /// test deterministic instead of depending on timing.
+    /// </summary>
+    public int HoldUntilInFlight { get; set; }
+
     public async Task<ReviewPage> GetPageAsync(SteamAppId appId, DateRange range, string cursor, CancellationToken cancellationToken)
     {
         var month = range.MonthKey;
@@ -61,6 +78,11 @@ internal sealed class FakeSteamClient : ISteamReviewClient
 
         try
         {
+            for (var waited = 0; HoldUntilInFlight > 0 && Volatile.Read(ref _inFlight) < HoldUntilInFlight && waited < 2000; waited += 5)
+            {
+                await Task.Delay(5, cancellationToken);
+            }
+
             if (Latency > TimeSpan.Zero)
             {
                 await Task.Delay(Latency, cancellationToken);

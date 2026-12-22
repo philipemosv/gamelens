@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 
 using GameLens.Collector.Storage;
 using GameLens.Core.Games;
@@ -32,7 +33,7 @@ internal sealed partial class CollectionRunner(
         var plan = MonthPlanner.Plan(game.ReviewsSince, now);
 
         var store = new ReviewStore(settings.OutputDirectory, game.AppId);
-        var manifest = store.LoadManifest() ?? new CollectionManifest();
+        var manifest = LoadManifestOrNew(store);
         manifest.AppId = game.AppId.Value;
         manifest.Game = game.Name;
 
@@ -60,7 +61,15 @@ internal sealed partial class CollectionRunner(
             {
                 record = await partitionCollector.CollectAsync(game.AppId, partition, store, seenIds, ct).ConfigureAwait(false);
                 Interlocked.Add(ref reviews, record.Collected);
-                LogPartitionDone(partition.Key, record.Collected, record.Expected, record.Pages);
+                if (record.Status == PartitionStatus.Failed)
+                {
+                    Interlocked.Increment(ref failed);
+                    LogPartitionFailed(partition.Key, record.Error!);
+                }
+                else
+                {
+                    LogPartitionDone(partition.Key, record.Collected, record.Expected, record.Pages);
+                }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -76,7 +85,7 @@ internal sealed partial class CollectionRunner(
             await manifestLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                manifest.Months[partition.Key] = record;
+                manifest.Months[partition.Key] = KeepPreviousCountsOnFailure(record, manifest.Months.GetValueOrDefault(partition.Key));
                 await store.SaveManifestAsync(manifest, ct).ConfigureAwait(false);
             }
             finally
@@ -93,6 +102,30 @@ internal sealed partial class CollectionRunner(
         LogSummary(report.Collected, report.Skipped, report.Failed, report.Reviews, metrics.Pages, metrics.Retries,
             metrics.Throttled, report.Elapsed);
         return report;
+    }
+
+    /// <summary>
+    /// A failed re-run (typically of the open month) must not erase what the previous run
+    /// collected, or the chart would lose that month.
+    /// </summary>
+    private static PartitionRecord KeepPreviousCountsOnFailure(PartitionRecord record, PartitionRecord? previous) =>
+        record is { Status: PartitionStatus.Failed, Positive: null } && previous is { Positive: not null }
+            ? previous with { Status = PartitionStatus.Failed, CollectedAt = record.CollectedAt, Error = record.Error }
+            : record;
+
+    private CollectionManifest LoadManifestOrNew(ReviewStore store)
+    {
+        try
+        {
+            return store.LoadManifest() ?? new CollectionManifest();
+        }
+        catch (JsonException ex)
+        {
+            // Unlikely (writes are atomic), but a broken manifest should not block collection:
+            // start over; months are recollected and the manifest is rebuilt.
+            LogCorruptManifest(store.ManifestPath, ex.Message);
+            return new CollectionManifest();
+        }
     }
 
     private static bool IsDone(MonthPartition partition, ReviewStore store, CollectionManifest manifest) =>
@@ -116,6 +149,9 @@ internal sealed partial class CollectionRunner(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Month}: failed after retries: {Error}")]
     private partial void LogPartitionFailed(string month, string error);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Ignoring unreadable manifest {Path}: {Error}")]
+    private partial void LogCorruptManifest(string path, string error);
 
     [LoggerMessage(Level = LogLevel.Information,
         Message = "Done: {Collected} months collected, {Skipped} skipped, {Failed} failed; {Reviews} reviews, " +

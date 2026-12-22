@@ -31,24 +31,40 @@ internal sealed class PartitionCollector(ISteamReviewClient steam, TimeProvider 
         var collected = 0;
         var pages = 0;
 
+        var maxPages = UnknownSizePageCap;
+
         while (true)
         {
+            if (pages >= maxPages)
+            {
+                throw new InvalidOperationException($"Stopped after {pages} pages (cap {maxPages}); Steam kept returning new cursors.");
+            }
+
             var page = await steam.GetPageAsync(appId, partition.Range, cursor, cancellationToken).ConfigureAwait(false);
             pages++;
-            summary ??= page.Summary;
+            if (summary is null && page.Summary is not null)
+            {
+                summary = page.Summary;
+                maxPages = PageCap(summary.TotalReviews);
+            }
 
+            var added = 0;
             foreach (var review in page.Reviews)
             {
                 if (seenIds.TryAdd(review.Id, 0))
                 {
                     await writer.WriteAsync(review, cancellationToken).ConfigureAwait(false);
-                    collected++;
+                    added++;
                 }
             }
 
-            // End of the month: an empty page, no cursor, or a cursor we already followed
-            // (Steam can hand back the same cursor at the end; following it would loop forever).
+            collected += added;
+
+            // End of the month: an empty page, no cursor, a cursor we already followed (Steam can
+            // hand back the same cursor at the end), or a page with nothing new (fresh cursors but
+            // the same reviews would otherwise page forever).
             if (page.Reviews.Count == 0
+                || added == 0
                 || string.IsNullOrEmpty(page.NextCursor)
                 || !visitedCursors.Add(page.NextCursor))
             {
@@ -60,13 +76,33 @@ internal sealed class PartitionCollector(ISteamReviewClient steam, TimeProvider 
 
         await writer.CompleteAsync().ConfigureAwait(false);
 
+        var expected = summary?.TotalReviews;
+        var incomplete = !partition.IsOpen && expected is { } total && collected < total - Tolerance(total);
+
         return new PartitionRecord(
-            Status: partition.IsOpen ? PartitionStatus.Open : PartitionStatus.Complete,
+            // A closed month far below Steam's count probably ended early: mark it Failed so the
+            // next run collects it again. Small gaps are normal (Steam's count can be off by one).
+            Status: incomplete ? PartitionStatus.Failed
+                : partition.IsOpen ? PartitionStatus.Open
+                : PartitionStatus.Complete,
             Expected: summary?.TotalReviews,
             Collected: collected,
             Pages: pages,
             Positive: summary?.TotalPositive,
             Negative: summary?.TotalNegative,
-            CollectedAt: time.GetUtcNow());
+            CollectedAt: time.GetUtcNow(),
+            Error: incomplete ? $"Incomplete: collected {collected} of {expected} expected." : null);
     }
+
+    /// <summary>Safety cap when Steam's count is unknown.</summary>
+    internal const int UnknownSizePageCap = 10_000;
+
+    /// <summary>Enough pages for the expected count plus a margin; more means something is wrong.</summary>
+    internal static int PageCap(int expectedReviews) =>
+        (expectedReviews + SteamPageSize - 1) / SteamPageSize + 20;
+
+    /// <summary>Accepted shortfall against Steam's count: 1% or 5 reviews, whichever is larger.</summary>
+    internal static int Tolerance(int expectedReviews) => Math.Max(5, expectedReviews / 100);
+
+    private const int SteamPageSize = 100;
 }

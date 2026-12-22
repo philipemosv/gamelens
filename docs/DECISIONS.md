@@ -81,6 +81,16 @@ Reviewed before any code and applied to `PROJECT.md`:
 ### D-014: Resilience pipeline built by hand
 - Order: retry (exponential + jitter, honors `Retry-After`, 429/5xx/timeouts) → shared token bucket → 10 s per-attempt timeout. Not `AddStandardResilienceHandler` (see LEARNING.md).
 
+### D-015: Fixes from the `reviewer` run on stage 1
+Important:
+- **Shared pause after a 429** (`SteamThrottleGate`): any 429 pauses every worker, not only the one throttled; the token bucket alone keeps feeding the others. Retry delay = max(Retry-After, shared pause), capped at 2 min. Implemented with our own `DelayGenerator` because Polly's replaces the backoff and ignores `MaxDelay`.
+- **Page cap and "no new reviews" stop**: a month stops when a page adds nothing new, and fails after `expected/100 + 20` pages (10,000 if unknown).
+- **Truncated closed month**: collected below Steam's count minus max(5, 1%) → `Failed`, so the next run collects it again.
+
+Minor: a failed re-run keeps the previous counts (the chart keeps the month); temp manifest deleted on cancel; second Ctrl+C exits immediately; corrupt manifest ignored and rebuilt; option ranges validated; `default(DateRange)` rejected; deterministic parallelism test; tests for pipeline order, per-attempt timeout, open→closed month, missing file, cancellation.
+
+Not changed: no fsync before rename (only matters on power loss for a local tool).
+
 ### AI mistakes and fixes (stage 1)
 - **Assumed `TokenBucketRateLimiter.TryReplenish` adds a fixed number of tokens per call in manual mode.** Tests timed out. Reading the .NET source showed manual mode adds tokens based on real elapsed time, so a fake clock cannot drive it. Switched to automatic replenishment and real-time tests with a fast rate.
 - **`System.Text.Json` escaped `+` as `\u002B`** in the request JSON. Valid JSON, but not what was verified by hand. Switched the request serializer to relaxed escaping so the request matches the tested format.

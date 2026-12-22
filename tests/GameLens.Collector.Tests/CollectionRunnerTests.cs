@@ -30,14 +30,14 @@ public sealed class CollectionRunnerTests : IDisposable
 
     private string GameDir => Path.Combine(_output, "814380");
 
-    private Task<CollectionReport> RunAsync(int parallelism = 6) =>
+    private Task<CollectionReport> RunAsync(int parallelism = 6, CancellationToken? cancellationToken = null) =>
         new CollectionRunner(
                 _steam,
                 new SteamMetrics(),
                 Options.Create(new CollectorOptions { OutputDirectory = _output, MaxParallelism = parallelism }),
                 _time,
                 NullLogger<CollectionRunner>.Instance)
-            .RunAsync(Sekiro, TestContext.Current.CancellationToken);
+            .RunAsync(Sekiro, cancellationToken ?? TestContext.Current.CancellationToken);
 
     private string[] ReadIds(string month) =>
         [.. File.ReadAllLines(Path.Combine(GameDir, "raw", $"{month}.jsonl"))
@@ -88,14 +88,14 @@ public sealed class CollectionRunnerTests : IDisposable
     public async Task Run_NeverExceedsMaxParallelism()
     {
         var since = new Game("Old game", new SteamAppId(1), new DateOnly(2018, 1, 1));   // 18 months
-        _steam.Latency = TimeSpan.FromMilliseconds(20);
+        _steam.HoldUntilInFlight = 3;
 
         await new CollectionRunner(_steam, new SteamMetrics(),
                 Options.Create(new CollectorOptions { OutputDirectory = _output, MaxParallelism = 3 }),
                 _time, NullLogger<CollectionRunner>.Instance)
             .RunAsync(since, TestContext.Current.CancellationToken);
 
-        Assert.InRange(_steam.MaxInFlight, 2, 3);   // really parallel, but capped
+        Assert.Equal(3, _steam.MaxInFlight);   // really parallel, and never more than the cap
     }
 
     [Fact]
@@ -174,5 +174,119 @@ public sealed class CollectionRunnerTests : IDisposable
         var line = File.ReadAllLines(Path.Combine(GameDir, "raw", "2019-04.jsonl"))[0];
         Assert.DoesNotContain("steamid", line, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("author", line, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Run_StopsAPageLoopThatReturnsOnlyDuplicates()
+    {
+        _steam.WithDuplicateLoop("2019-04");
+
+        await RunAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, Manifest().Months["2019-04"].Pages);   // second page added nothing new
+        Assert.Equal(["dup"], ReadIds("2019-04"));
+    }
+
+    [Fact]
+    public async Task Run_AClosedMonthFarBelowSteamsCount_IsFailed_AndCollectedAgainNextRun()
+    {
+        _steam.WithMonth("2019-04", expectedTotal: 2500, ["a", "b"]);
+
+        var first = await RunAsync();
+
+        var april = Manifest().Months["2019-04"];
+        Assert.Equal(PartitionStatus.Failed, april.Status);
+        Assert.Contains("Incomplete", april.Error, StringComparison.Ordinal);
+        Assert.Equal(1, first.Failed);
+
+        _steam.Calls.Clear();
+        await RunAsync();
+        Assert.Contains(_steam.Calls, c => c.Month == "2019-04");
+    }
+
+    [Fact]
+    public async Task Run_ASmallGapAgainstSteamsCount_IsStillComplete()
+    {
+        _steam.WithMonth("2019-04", expectedTotal: 3, ["a", "b"]);   // off by one, like real Steam data
+
+        await RunAsync();
+
+        Assert.Equal(PartitionStatus.Complete, Manifest().Months["2019-04"].Status);
+    }
+
+    [Fact]
+    public async Task Run_RecollectsAMonthMarkedCompleteWhoseFileIsMissing()
+    {
+        _steam.WithMonth("2019-04", ["a"]);
+        await RunAsync();
+        File.Delete(Path.Combine(GameDir, "raw", "2019-04.jsonl"));
+
+        _steam.Calls.Clear();
+        await RunAsync();
+
+        Assert.Contains(_steam.Calls, c => c.Month == "2019-04");
+        Assert.Equal(["a"], ReadIds("2019-04"));
+    }
+
+    [Fact]
+    public async Task Run_WhenTheOpenMonthCloses_ItIsCollectedOnceMoreAndBecomesComplete()
+    {
+        _steam.WithMonth("2019-06", ["a"]);
+        await RunAsync();
+        Assert.Equal(PartitionStatus.Open, Manifest().Months["2019-06"].Status);
+
+        _time.SetUtcNow(new DateTimeOffset(2019, 7, 2, 0, 0, 0, TimeSpan.Zero));
+        _steam.WithMonth("2019-06", ["a", "late"]);
+        await RunAsync();
+
+        Assert.Equal(PartitionStatus.Complete, Manifest().Months["2019-06"].Status);
+        Assert.Equal(PartitionStatus.Open, Manifest().Months["2019-07"].Status);
+        Assert.Equal(["a", "late"], ReadIds("2019-06"));
+    }
+
+    [Fact]
+    public async Task Run_AFailedRerunOfTheOpenMonth_KeepsItsPreviousCountsInTheChart()
+    {
+        _steam.WithMonth("2019-06", ["a", "b"]);
+        await RunAsync();
+
+        _steam.WithFailingMonth("2019-06");
+        await RunAsync();
+
+        var june = Manifest().Months["2019-06"];
+        Assert.Equal(PartitionStatus.Failed, june.Status);
+        Assert.Equal(1, june.Positive);
+        var series = JsonDocument.Parse(File.ReadAllText(Path.Combine(GameDir, "monthly.json"))).RootElement;
+        Assert.Contains(series.EnumerateArray(), m => m.GetProperty("month").GetString() == "2019-06");
+    }
+
+    [Fact]
+    public async Task Run_Cancelled_LeavesNoTemporaryFilesAndAReadableManifest()
+    {
+        _steam.WithMonth("2019-03", ["a"]).WithMonth("2019-04", ["b"], ["c"], ["d"]);
+        _steam.Latency = TimeSpan.FromMilliseconds(100);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(250));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunAsync(parallelism: 1, cancellationToken: cancellation.Token));
+
+        Assert.Empty(Directory.GetFiles(GameDir, "*.tmp", SearchOption.AllDirectories));
+        if (File.Exists(Path.Combine(GameDir, "manifest.json")))
+        {
+            Assert.NotNull(Manifest());
+        }
+    }
+
+    [Fact]
+    public async Task Run_IgnoresACorruptManifest_AndRebuildsIt()
+    {
+        Directory.CreateDirectory(GameDir);
+        await File.WriteAllTextAsync(Path.Combine(GameDir, "manifest.json"), "{ not json", TestContext.Current.CancellationToken);
+        _steam.WithMonth("2019-04", ["a"]);
+
+        var report = await RunAsync();
+
+        Assert.Equal(0, report.Failed);
+        Assert.Equal(PartitionStatus.Complete, Manifest().Months["2019-04"].Status);
     }
 }

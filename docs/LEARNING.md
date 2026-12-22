@@ -76,6 +76,11 @@ The mental model used while building it: Steam is a service counter, reviews are
 - Only idempotent operations should be retried (a GET is; "charge the card" is not). After 5 retries the month is marked `Failed`; the others continue.
 - Compared with RabbitMQ: like `nack` + requeue, with a delay, and a dead-letter after N attempts.
 
+### Shared pause after a 429
+- Retries and backoff happen inside one worker. Without coordination, when Steam throttles one worker the other five keep drawing tokens at full rate and get throttled too, and several months can fail together.
+- `SteamThrottleGate`: on any 429 the whole program pauses (for Retry-After, or 5 s). Every worker checks the gate before its next page, and pending retries wait at least until the pause ends.
+- Like a circuit breaker for the whole process, but simpler: it does not decide whether Steam is healthy, it only obeys "slow down" for everyone.
+
 ### Polly pipeline (Microsoft.Extensions.Http.Resilience)
 - Layers around the `HttpClient`, like ASP.NET middleware. Order matters: **retry (outer) → rate limiter → per-attempt timeout (inner)**, so every retry also needs a token, and the timeout covers one attempt, not the wait between attempts.
 - `AddStandardResilienceHandler` was not used: its "rate limiter" limits concurrency, and its 30 s total timeout would cut off a long `Retry-After`.

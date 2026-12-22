@@ -35,6 +35,7 @@ public static class SteamServiceCollectionExtensions
 
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<SteamMetrics>();
+        services.TryAddSingleton(sp => new SteamThrottleGate(sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton(sp => new SteamRateLimiter(
             sp.GetRequiredService<IOptions<SteamOptions>>().Value));
 
@@ -51,6 +52,8 @@ public static class SteamServiceCollectionExtensions
             var sp = context.ServiceProvider;
             var settings = sp.GetRequiredService<IOptions<SteamOptions>>().Value;
             var metrics = sp.GetRequiredService<SteamMetrics>();
+            var gate = sp.GetRequiredService<SteamThrottleGate>();
+            var time = sp.GetRequiredService<TimeProvider>();
 
             pipeline
                 .AddRetry(new HttpRetryStrategyOptions
@@ -59,10 +62,22 @@ public static class SteamServiceCollectionExtensions
                     BackoffType = DelayBackoffType.Exponential,
                     UseJitter = true,
                     Delay = settings.RetryBaseDelay,
-                    ShouldRetryAfterHeader = true,
+                    MaxDelay = settings.MaxRetryDelay,
+                    // Retry-After is read by our own delay generator below (so it can be combined
+                    // with the shared pause and capped); the built-in handling is turned off.
+                    ShouldRetryAfterHeader = false,
+                    DelayGenerator = args => new ValueTask<TimeSpan?>(
+                        RetryDelays.Choose(args.Outcome.Result, gate.Remaining, settings.MaxRetryDelay, time)),
                     OnRetry = args =>
                     {
-                        metrics.RetryScheduled(args.Outcome.Result?.StatusCode == HttpStatusCode.TooManyRequests);
+                        var throttled = args.Outcome.Result?.StatusCode == HttpStatusCode.TooManyRequests;
+                        if (throttled)
+                        {
+                            // Everyone waits, not only this worker.
+                            gate.PauseFor(args.RetryDelay > TimeSpan.Zero ? args.RetryDelay : settings.DefaultThrottlePause);
+                        }
+
+                        metrics.RetryScheduled(throttled);
                         return default;
                     },
                 })
