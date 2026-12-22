@@ -1,0 +1,93 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+
+import { GameIndexEntry } from '../data/contract';
+import { GameSearch, filterGames } from './game-search';
+
+const games: GameIndexEntry[] = [
+  { appId: 1145360, name: 'Hades', totalReviews: 155545, positivePercent: 98.4, reportPath: 'reports/1145360.json' },
+  { appId: 367520, name: 'Hollow Knight', totalReviews: 215838, positivePercent: 96.9, reportPath: 'reports/367520.json' },
+  { appId: 1627720, name: 'Lies of P', totalReviews: 38552, positivePercent: 93.2, reportPath: 'reports/1627720.json' },
+];
+
+describe('filterGames', () => {
+  it('returns every game for an empty query', () => {
+    expect(filterGames(games, '  ').length).toBe(3);
+  });
+
+  it('matches any part of the name, ignoring case and accents', () => {
+    expect(filterGames(games, 'KNIGHT').map((g) => g.name)).toEqual(['Hollow Knight']);
+    expect(filterGames(games, 'hadés').map((g) => g.name)).toEqual(['Hades']);
+  });
+});
+
+describe('GameSearch', () => {
+  let fixture: ComponentFixture<GameSearch>;
+  let input: HTMLInputElement;
+  let chosen: GameIndexEntry[];
+
+  const options = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('[role=option]'));
+  const key = async (k: string) => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    await fixture.whenStable();
+  };
+  const type = async (text: string) => {
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+  };
+
+  beforeEach(async () => {
+    fixture = TestBed.createComponent(GameSearch);
+    fixture.componentRef.setInput('games', games);
+    chosen = [];
+    fixture.componentInstance.selected.subscribe((g) => chosen.push(g));
+    await fixture.whenStable();
+    input = (fixture.nativeElement as HTMLElement).querySelector('input')!;
+  });
+
+  it('shows every game when the empty field gets focus', async () => {
+    input.dispatchEvent(new Event('focus'));
+    await fixture.whenStable();
+
+    expect(options().map((o) => o.querySelector('.name')?.textContent)).toEqual(['Hades', 'Hollow Knight', 'Lies of P']);
+    expect(input.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('filters while typing and shows the total reviews', async () => {
+    await type('ho');
+
+    expect(options().length).toBe(1);
+    expect(options()[0].textContent).toContain('215,838 reviews');
+  });
+
+  it('moves with the arrow keys and selects with Enter', async () => {
+    input.dispatchEvent(new Event('focus'));
+    await key('ArrowDown');
+    await key('ArrowDown');
+
+    expect(input.getAttribute('aria-activedescendant')).toBe('game-option-1');
+    await key('Enter');
+    expect(chosen.map((g) => g.name)).toEqual(['Hollow Knight']);
+  });
+
+  it('wraps around from the first option with ArrowUp', async () => {
+    input.dispatchEvent(new Event('focus'));
+    await key('ArrowUp');
+
+    expect(input.getAttribute('aria-activedescendant')).toBe('game-option-2');
+  });
+
+  it('closes with Escape', async () => {
+    input.dispatchEvent(new Event('focus'));
+    await key('Escape');
+
+    expect(options().length).toBe(0);
+    expect(input.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('says when nothing matches', async () => {
+    await type('zelda');
+
+    expect(options()[0].textContent).toContain('No game matches "zelda"');
+  });
+});

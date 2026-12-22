@@ -26,7 +26,7 @@ foreach (var game in games)
     var written = PublishedFiles.WriteIfChanged(
         Path.Combine(outputDirectory, ReportBuilder.ReportPath(report.AppId)), ContractJson.Serialize(report));
     changed += written ? 1 : 0;
-    Console.WriteLine($"{game.Name}: {report.Totals.Reviews:N0} reviews, {report.Totals.PositivePercent}% positive{(written ? "" : " (unchanged)")}");
+    Console.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{game.Name}: {report.Totals.Reviews:N0} reviews, {report.Totals.PositivePercent}% positive{(written ? "" : " (unchanged)")}"));
 }
 
 var indexChanged = PublishedFiles.WriteIfChanged(
