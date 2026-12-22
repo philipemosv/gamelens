@@ -1,0 +1,125 @@
+using System.Collections.Concurrent;
+
+using GameLens.Collector.Storage;
+using GameLens.Core.Games;
+using GameLens.Core.Reviews;
+using GameLens.Steam;
+
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace GameLens.Collector;
+
+internal sealed record CollectionReport(int Planned, int Skipped, int Collected, int Failed, long Reviews, TimeSpan Elapsed);
+
+/// <summary>
+/// Collects every month of one game, several months at a time.
+/// </summary>
+internal sealed partial class CollectionRunner(
+    ISteamReviewClient steam,
+    SteamMetrics metrics,
+    IOptions<CollectorOptions> options,
+    TimeProvider time,
+    ILogger<CollectionRunner> logger)
+{
+    public async Task<CollectionReport> RunAsync(Game game, CancellationToken cancellationToken)
+    {
+        var settings = options.Value;
+        var started = time.GetTimestamp();
+
+        // "Now" is fixed once, so the open month has a stable end while it is being paged.
+        var now = time.GetUtcNow();
+        var plan = MonthPlanner.Plan(game.ReviewsSince, now);
+
+        var store = new ReviewStore(settings.OutputDirectory, game.AppId);
+        var manifest = store.LoadManifest() ?? new CollectionManifest();
+        manifest.AppId = game.AppId.Value;
+        manifest.Game = game.Name;
+
+        // Resume: a closed month with a final file is done. The open month and anything missing
+        // or failed is collected (again).
+        var pending = plan.Where(p => p.IsOpen || !IsDone(p, store, manifest)).ToList();
+        LogPlan(game.Name, plan.Count, plan.Count - pending.Count, pending.Count, settings.MaxParallelism);
+
+        var partitionCollector = new PartitionCollector(steam, time);
+        var seenIds = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+        using var manifestLock = new SemaphoreSlim(1, 1);
+        var failed = 0;
+        long reviews = 0;
+
+        var parallel = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = settings.MaxParallelism,
+            CancellationToken = cancellationToken,
+        };
+
+        await Parallel.ForEachAsync(pending, parallel, async (partition, ct) =>
+        {
+            PartitionRecord record;
+            try
+            {
+                record = await partitionCollector.CollectAsync(game.AppId, partition, store, seenIds, ct).ConfigureAwait(false);
+                Interlocked.Add(ref reviews, record.Collected);
+                LogPartitionDone(partition.Key, record.Collected, record.Expected, record.Pages);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // One month failing must not stop the others. Only the exception type and message
+                // are kept: never a response body (it contains author ids).
+                Interlocked.Increment(ref failed);
+                record = new PartitionRecord(PartitionStatus.Failed, null, 0, 0, null, null, time.GetUtcNow(),
+                    $"{ex.GetType().Name}: {ex.Message}");
+                LogPartitionFailed(partition.Key, record.Error!);
+            }
+
+            // Six workers finish at different moments; one at a time updates the manifest.
+            await manifestLock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                manifest.Months[partition.Key] = record;
+                await store.SaveManifestAsync(manifest, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                manifestLock.Release();
+            }
+        }).ConfigureAwait(false);
+
+        var series = BuildSeries(plan, manifest);
+        await store.SaveMonthlyAsync(series, cancellationToken).ConfigureAwait(false);
+
+        var report = new CollectionReport(plan.Count, plan.Count - pending.Count, pending.Count - failed, failed, reviews,
+            time.GetElapsedTime(started));
+        LogSummary(report.Collected, report.Skipped, report.Failed, report.Reviews, metrics.Pages, metrics.Retries,
+            metrics.Throttled, report.Elapsed);
+        return report;
+    }
+
+    private static bool IsDone(MonthPartition partition, ReviewStore store, CollectionManifest manifest) =>
+        store.HasPartition(partition.Key)
+        && manifest.Months.TryGetValue(partition.Key, out var record)
+        && record.Status == PartitionStatus.Complete;
+
+    private static List<MonthlyScore> BuildSeries(IReadOnlyList<MonthPartition> plan, CollectionManifest manifest) =>
+        [.. plan
+            .Select(p => manifest.Months.GetValueOrDefault(p.Key))
+            .Zip(plan, (record, p) => (record, p.Key))
+            .Where(x => x.record is { Positive: not null, Negative: not null })
+            .Select(x => new MonthlyScore(x.Key, x.record!.Positive!.Value, x.record.Negative!.Value))];
+
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "{Game}: {Months} months, {Skipped} already complete, {Pending} to collect, {Parallelism} at a time")]
+    private partial void LogPlan(string game, int months, int skipped, int pending, int parallelism);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Month}: {Collected} reviews (Steam expected {Expected}) in {Pages} pages")]
+    private partial void LogPartitionDone(string month, int collected, int? expected, int pages);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Month}: failed after retries: {Error}")]
+    private partial void LogPartitionFailed(string month, string error);
+
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Done: {Collected} months collected, {Skipped} skipped, {Failed} failed; {Reviews} reviews, " +
+                  "{Pages} pages, {Retries} retries ({Throttled} after HTTP 429), {Elapsed}")]
+    private partial void LogSummary(int collected, int skipped, int failed, long reviews, long pages, long retries,
+        long throttled, TimeSpan elapsed);
+}
