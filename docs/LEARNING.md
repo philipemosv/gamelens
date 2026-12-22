@@ -95,3 +95,14 @@ The mental model used while building it: Steam is a service counter, reviews are
 ### Testing time-dependent code
 - Retry delays use an injected `TimeProvider`; tests use `FakeTimeProvider` and move time forward, so "wait 30 s" takes milliseconds.
 - Exception: `TokenBucketRateLimiter` refills from real elapsed time, so its tests use a fast rate (one token every 50 ms) instead.
+
+### Interview check (stage 1)
+My first answers, then the corrected version.
+
+1. **12 workers instead of 6? 10 requests/s instead of 5?** *(I said: same time; double the time; because the token bucket is the limit.)*
+   12 workers: same time, right. 10/s: the time **halves** (1,179 ÷ 10 ≈ 2 min), not doubles; the reasoning was right. Only true while the bucket is the bottleneck: 6 workers at ~0.3 s latency can do ~20/s; above that, workers become the limit.
+2. **Why are pages of a month sequential, and where does parallelism come from?** *(Right.)* Each page carries the cursor for the next; Steam can filter by date range, so each month is an independent cursor and months run in parallel.
+3. **A worker gets 429 with `Retry-After: 60`. What happens to the other five?** *(I said: they retry after 60 s with jitter.)*
+   Missing the key point: the other five **also pause** (shared `SteamThrottleGate`), even without a 429; otherwise they keep sending at 5/s and get throttled too. With an explicit `Retry-After` there is **no jitter**: we wait exactly what Steam asked. Jitter only applies to exponential backoff. What spreads the workers when they all wake up is the token bucket (5 tokens, then one every 200 ms).
+4. **Power cut mid-run: why no half-written file?** *(Not answered.)* Each month is written to `.tmp` and renamed at the end; a rename is atomic. Leftover `.tmp` files are ignored. On the next run, complete closed months are skipped; missing, failed and the open month are collected again.
+5. **Steam says 1,566, we collected 1,565. Complete? And 400?** *(Right.)* Accepted shortfall is max(5, 1%). 400 of 2,500 is `Failed` and recollected next run, and a truncated result never overwrites an existing good file.
