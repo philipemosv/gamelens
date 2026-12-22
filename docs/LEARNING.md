@@ -49,3 +49,60 @@ My first answers, then the corrected version.
    Partly. Main reasons: **separate context** (it didn't write the code, so it isn't biased by it, like not approving your own PR), **least privilege** (it reports, it can't silently "fix"), and **cost** (a model per task). The `reviewer`'s real limitation: it has shell access, so read-only relies on instructions; and as an LLM it can miss or invent issues. It complements tests, it doesn't replace them.
 5. **What is Central Package Management and what bug does it prevent?** *(I didn't know.)*
    Versions live only in `Directory.Packages.props`; `.csproj` files reference packages without versions. It prevents different projects using different versions of the same package, which leads to `FileLoadException` / `MissingMethodException` or "only fails on the server" behavior, because only one DLL version is loaded at runtime. Like normalizing a table: one source of truth for a duplicated value.
+
+## Stage 1: collector (concurrency, cursor pagination, rate limits, retries)
+
+The mental model used while building it: Steam is a service counter, reviews are letters.
+
+### Cursor pagination
+- Each page brings up to 100 reviews and a **cursor**, a bookmark for "continue from here". The next page can only be requested with the previous page's cursor, so pages of one range are **sequential**.
+- Compared with SQL Server: `OFFSET 5000 ROWS FETCH NEXT 100` breaks when new rows arrive (rows shift, you read some twice or skip some). A cursor is like keyset pagination (`WHERE CreatedAt < @last`): it points at an exact position.
+- End of data: an empty page, no cursor, or a cursor already followed (Steam can hand back the same one; following it loops forever).
+- Cursors contain `+ / =`. Unescaped, `+` becomes a space in a URL and Steam returns the wrong page.
+
+### Parallelism comes from partitions
+- Steam can filter by date range, so each **month** is an independent stack with its own cursor. Six workers each take a month; inside a month they page sequentially.
+- `Parallel.ForEachAsync` with `MaxDegreeOfParallelism = 6` is the "six assistants" (like a `SemaphoreSlim(6)`, or six consumers on a RabbitMQ queue).
+
+### Concurrency limit vs rate limit
+- **Concurrency** (6 workers) = how many requests are in flight at once. Protects **our** machine (connections, memory) and avoids requests timing out while queued.
+- **Rate** (token bucket, 5/s) = how many requests per second, for the whole program, retries included. Protects **Steam** and keeps us from being throttled.
+- Throughput ≈ min(workers ÷ latency, rate). Measured on Sekiro: latency ~0.3 s, so 6 workers could do ~20/s; the bucket capped it at 5/s. **1,179 pages ÷ 5/s ≈ 236 s; the run took 3 min 56 s.** The bucket was the bottleneck the whole time, not the launch month.
+- A single worker alone (~3/s at 0.3 s latency) never waits for a token: the bucket only bites when several workers run together.
+
+### HTTP 429, exponential backoff, jitter
+- 429 = "slow down". Wait and retry: ~1 s, 2 s, 4 s... (exponential). If Steam sends `Retry-After`, wait exactly that.
+- **Jitter** (random extra wait) avoids the thundering herd: six workers throttled at the same moment would otherwise come back at the same moment and be throttled again.
+- Only idempotent operations should be retried (a GET is; "charge the card" is not). After 5 retries the month is marked `Failed`; the others continue.
+- Compared with RabbitMQ: like `nack` + requeue, with a delay, and a dead-letter after N attempts.
+
+### Shared pause after a 429
+- Retries and backoff happen inside one worker. Without coordination, when Steam throttles one worker the other five keep drawing tokens at full rate and get throttled too, and several months can fail together.
+- `SteamThrottleGate`: on any 429 the whole program pauses (for Retry-After, or 5 s). Every worker checks the gate before its next page, and pending retries wait at least until the pause ends.
+- Like a circuit breaker for the whole process, but simpler: it does not decide whether Steam is healthy, it only obeys "slow down" for everyone.
+
+### Polly pipeline (Microsoft.Extensions.Http.Resilience)
+- Layers around the `HttpClient`, like ASP.NET middleware. Order matters: **retry (outer) → rate limiter → per-attempt timeout (inner)**, so every retry also needs a token, and the timeout covers one attempt, not the wait between attempts.
+- `AddStandardResilienceHandler` was not used: its "rate limiter" limits concurrency, and its 30 s total timeout would cut off a long `Retry-After`.
+- `HttpClient.Timeout` set to infinite, otherwise its default 100 s would count the waits between retries.
+
+### Safe resume (preparing for SQS in stage 5)
+- Each month is written to `{month}.jsonl.tmp` and **renamed** at the end. A rename is atomic: the final file is complete or absent.
+- Re-running skips closed months that are complete, and collects failed, missing and the **open (current) month** again.
+- The manifest is updated by one worker at a time (`SemaphoreSlim(1)`), otherwise six workers would overwrite each other's changes.
+- "Complete" = the cursor reached the end, not "count equals Steam's total": Steam's own summary can be off by one (June 2019: summary 1,566, Steam actually returns 1,565).
+
+### Testing time-dependent code
+- Retry delays use an injected `TimeProvider`; tests use `FakeTimeProvider` and move time forward, so "wait 30 s" takes milliseconds.
+- Exception: `TokenBucketRateLimiter` refills from real elapsed time, so its tests use a fast rate (one token every 50 ms) instead.
+
+### Interview check (stage 1)
+My first answers, then the corrected version.
+
+1. **12 workers instead of 6? 10 requests/s instead of 5?** *(I said: same time; double the time; because the token bucket is the limit.)*
+   12 workers: same time, right. 10/s: the time **halves** (1,179 ÷ 10 ≈ 2 min), not doubles; the reasoning was right. Only true while the bucket is the bottleneck: 6 workers at ~0.3 s latency can do ~20/s; above that, workers become the limit.
+2. **Why are pages of a month sequential, and where does parallelism come from?** *(Right.)* Each page carries the cursor for the next; Steam can filter by date range, so each month is an independent cursor and months run in parallel.
+3. **A worker gets 429 with `Retry-After: 60`. What happens to the other five?** *(I said: they retry after 60 s with jitter.)*
+   Missing the key point: the other five **also pause** (shared `SteamThrottleGate`), even without a 429; otherwise they keep sending at 5/s and get throttled too. With an explicit `Retry-After` there is **no jitter**: we wait exactly what Steam asked. Jitter only applies to exponential backoff. What spreads the workers when they all wake up is the token bucket (5 tokens, then one every 200 ms).
+4. **Power cut mid-run: why no half-written file?** *(Not answered.)* Each month is written to `.tmp` and renamed at the end; a rename is atomic. Leftover `.tmp` files are ignored. On the next run, complete closed months are skipped; missing, failed and the open month are collected again.
+5. **Steam says 1,566, we collected 1,565. Complete? And 400?** *(Right.)* Accepted shortfall is max(5, 1%). 400 of 2,500 is `Failed` and recollected next run, and a truncated result never overwrites an existing good file.

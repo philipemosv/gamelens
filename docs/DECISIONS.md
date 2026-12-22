@@ -55,6 +55,55 @@ Reviewed before any code and applied to `PROJECT.md`:
 - **How:** `if: github.event.pull_request.user.login != 'dependabot[bot]'`. Not `github.actor`, which becomes the person who re-runs a job.
 - **Rejected:** copying the Claude token into Dependabot secrets (spreads the credential for little value; dependency bumps are covered by CI).
 
+## 2026-12-22 · Stage 1
+
+### D-010: Chart series from the documented API, not the histogram
+- **Facts (live calls):** for Sekiro, April 2019, the undocumented `appreviewhistogram` says 5,262 reviews; `GetAppReviews` says 2,553 (English) and 7,269 (all languages). The histogram matches neither.
+- **Decision:** drop the histogram. The first page of each month's collection already carries `query_summary` with positive/negative counts **for that date range**, so the series costs zero extra calls (the brief assumed 2 calls per month) and uses the same language and filters as the collected reviews.
+- **Consequence:** chart is English-only (consistent with the themes). The Steam store page shows all languages, so percentages may differ from it.
+
+### D-011: Fixed query parameters
+- `filter=1` (recent): sorted by creation date, the same field `date_range` filters on. `filter=2` (updated) would move edited reviews mid-run.
+- `languages=["english"]` (same result as the default, now explicit).
+- `filter_offtopic_activity=1`: exclude periods Steam flags as off-topic review bombs. Borderlands 2, April 2019: 724 reviews with 1, 4,804 with 0. Omitted behaves like 1.
+- `purchase_type=1` (all).
+- Date ranges are half-open UTC months; Steam's `date_range_end` is **inclusive** (verified: `[t, t]` returns the review created at `t`), so we send `End - 1`.
+- `reviewsSince` per game includes early access: Hades has 12,445 reviews before its official release, Dead Cells 6,771.
+
+### D-012: Concurrency 6, rate 5 requests/s, 5 retries
+- First full Sekiro run: 103,883 reviews, 1,179 pages, **0 HTTP 429, 0 retries**, 3 min 56 s, ~200 MB RAM, 43 MB of JSONL.
+- The rate limit was the bottleneck (1,179 ÷ 5 ≈ 236 s). Keep 5/s until all six games run cleanly; then consider raising it.
+- **Adaptive split of big months: not needed.** Sekiro's launch month had only 49 pages and finished in the first minute. Revisit for Elden Ring and for Lambda's 900 s limit in stage 5.
+
+### D-013: "Complete" = cursor reached the end
+- 9 of 94 months differ from Steam's expected count, each by exactly 1. A manual recount of June 2019 showed Steam's summary says 1,566 but paging returns 1,565 unique reviews: the gap is in Steam, not in our code. Requiring equality would make resume re-run those months forever.
+
+### D-014: Resilience pipeline built by hand
+- Order: retry (exponential + jitter, honors `Retry-After`, 429/5xx/timeouts) → shared token bucket → 10 s per-attempt timeout. Not `AddStandardResilienceHandler` (see LEARNING.md).
+
+### D-015: Fixes from the `reviewer` run on stage 1
+Important:
+- **Shared pause after a 429** (`SteamThrottleGate`): any 429 pauses every worker, not only the one throttled; the token bucket alone keeps feeding the others. Retry delay = max(Retry-After, shared pause), capped at 2 min. Implemented with our own `DelayGenerator` because Polly's replaces the backoff and ignores `MaxDelay`.
+- **Page cap and "no new reviews" stop**: a month stops when a page adds nothing new, and fails after `expected/100 + 20` pages (10,000 if unknown).
+- **Truncated closed month**: collected below Steam's count minus max(5, 1%) → `Failed`, so the next run collects it again.
+
+Minor: a failed re-run keeps the previous counts (the chart keeps the month); temp manifest deleted on cancel; second Ctrl+C exits immediately; corrupt manifest ignored and rebuilt; option ranges validated; `default(DateRange)` rejected; deterministic parallelism test; tests for pipeline order, per-attempt timeout, open→closed month, missing file, cancellation.
+
+Not changed: no fsync before rename (only matters on power loss for a local tool).
+
+### D-016: Fixes from the first automated Claude review (PR #3)
+- **Important, missed by both the main agent and the `reviewer`:** the rename to the final file happened before the "incomplete" check, so a truncated re-collection of a previously complete month would overwrite the good file. Now an incomplete result is discarded and the existing file stays.
+- A Portuguese word ("porteiro") had slipped into a code comment, against the English-only rule.
+- An I/O error while saving the manifest no longer aborts every month; the record stays in memory and the final save writes it.
+- Lesson: three reviewers with different contexts (author, `reviewer` subagent, PR action) found different things. The PR review is worth its token cost.
+
+### AI mistakes and fixes (stage 1)
+- **Assumed `TokenBucketRateLimiter.TryReplenish` adds a fixed number of tokens per call in manual mode.** Tests timed out. Reading the .NET source showed manual mode adds tokens based on real elapsed time, so a fake clock cannot drive it. Switched to automatic replenishment and real-time tests with a fast rate.
+- **`System.Text.Json` escaped `+` as `\u002B`** in the request JSON. Valid JSON, but not what was verified by hand. Switched the request serializer to relaxed escaping so the request matches the tested format.
+- **`appsettings.json` was never loaded**: `Host.CreateApplicationBuilder` uses the current directory as content root, not the executable's folder. Noticed because HTTP and Polly logs that should be hidden appeared during the first real run. Fixed by setting `ContentRootPath = AppContext.BaseDirectory`.
+- **Brief said the monthly series needs 2 calls per month** and relied on the histogram; both corrected by live calls (D-010).
+- **First stage-1 plan asked the PR #2 (Dependabot skip) to be "the first real Claude review"**, but that PR edits the review workflow itself, which the action refuses to run by design (D-008). Corrected the PR description.
+
 ### AI mistakes and fixes (stage 0)
 - **Assumed `dotnet new xunit` would give xUnit v3.** It generated v2. Fixed by switching to the `xunit.v3` package.
 - **First test run failed:** the .NET 10 SDK refuses VSTest mode for xUnit v3 ("Testing with VSTest target is no longer supported by Microsoft.Testing.Platform on .NET 10 SDK"). Fixed by opting into MTP in `global.json` and removing `Microsoft.NET.Test.Sdk`, `xunit.runner.visualstudio` and `coverlet.collector` (a VSTest-only collector; coverage will come back with an MTP extension when needed).
