@@ -50,6 +50,11 @@ Reviewed before any code and applied to `PROJECT.md`:
 - **First run on PR #1 showed green but did nothing:** the action skips when the workflow file in the PR differs from the default branch ("workflow validation"). This is a security guard: a PR cannot modify the review workflow to exfiltrate the token. The review starts working after the workflow is merged into `main`.
 - **Credentials:** Philipe installs the Claude GitHub App and creates the `CLAUDE_CODE_OAUTH_TOKEN` secret; the AI never sees it.
 
+### D-009: Skip the Claude review on Dependabot PRs
+- **Why:** workflows triggered by Dependabot get a read-only token and no Actions secrets ([GitHub docs](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-on-actions)), so the review would always fail with a red X that is not a code problem.
+- **How:** `if: github.event.pull_request.user.login != 'dependabot[bot]'`. Not `github.actor`, which becomes the person who re-runs a job.
+- **Rejected:** copying the Claude token into Dependabot secrets (spreads the credential for little value; dependency bumps are covered by CI).
+
 ### AI mistakes and fixes (stage 0)
 - **Assumed `dotnet new xunit` would give xUnit v3.** It generated v2. Fixed by switching to the `xunit.v3` package.
 - **First test run failed:** the .NET 10 SDK refuses VSTest mode for xUnit v3 ("Testing with VSTest target is no longer supported by Microsoft.Testing.Platform on .NET 10 SDK"). Fixed by opting into MTP in `global.json` and removing `Microsoft.NET.Test.Sdk`, `xunit.runner.visualstudio` and `coverlet.collector` (a VSTest-only collector; coverage will come back with an MTP extension when needed).

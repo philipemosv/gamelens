@@ -16,6 +16,9 @@ concurrency:
 
 jobs:
   review:
+    # Dependabot PRs get no repository secrets, so the review would always fail.
+    # Check the PR author, not github.actor (which changes when a person re-runs the job).
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
