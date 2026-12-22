@@ -1,10 +1,38 @@
-import { Component, DestroyRef, ElementRef, afterNextRender, computed, inject, input, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  afterNextRender,
+  computed,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 
 import { MonthPoint } from '../data/contract';
-import { formatCompact, formatDate, formatInteger, formatMonth, formatPercent } from '../shared/format';
 import {
-  ChartPoint, Plot, bandCenter, bandWidth, columnPath, describe, linePaths, linearScale, nearestIndex,
-  niceCeil, percentDomain, percentTicks, round1, toPoints, yearTicks,
+  formatCompact,
+  formatDate,
+  formatInteger,
+  formatMonth,
+  formatPercent,
+} from '../shared/format';
+import {
+  ChartPoint,
+  Plot,
+  bandCenter,
+  bandWidth,
+  columnPath,
+  describe,
+  linePaths,
+  linearScale,
+  nearestIndex,
+  niceCeil,
+  percentDomain,
+  percentTicks,
+  round1,
+  toPoints,
+  yearTicks,
 } from './chart-geometry';
 
 const MARGIN = { left: 44, right: 16 };
@@ -32,10 +60,29 @@ const AXIS_HEIGHT = 24;
     >
       <p [id]="descriptionId" class="visually-hidden">{{ description() }}</p>
 
-      <svg [attr.width]="width()" [attr.height]="percentHeight" aria-hidden="true" (pointermove)="onPointer($event)">
+      <svg
+        [attr.width]="width()"
+        [attr.height]="percentHeight"
+        aria-hidden="true"
+        (pointermove)="onPointer($event)"
+        (pointerdown)="onPointer($event)"
+      >
         @for (tick of percentTicks(); track tick) {
-          <line class="grid" [attr.x1]="plot().left" [attr.x2]="plot().left + plot().width" [attr.y1]="yPercent()(tick)" [attr.y2]="yPercent()(tick)" />
-          <text class="tick" [attr.x]="plot().left - 8" [attr.y]="yPercent()(tick)" text-anchor="end" dominant-baseline="middle">{{ tick }}%</text>
+          <line
+            class="grid"
+            [attr.x1]="plot().left"
+            [attr.x2]="plot().left + plot().width"
+            [attr.y1]="yPercent()(tick)"
+            [attr.y2]="yPercent()(tick)"
+          />
+          <text
+            class="tick"
+            [attr.x]="plot().left - 8"
+            [attr.y]="yPercent()(tick)"
+            text-anchor="end"
+            dominant-baseline="middle"
+            [textContent]="tick + '%'"
+          ></text>
         }
         @for (d of lines().solid; track $index) {
           <path class="line" [attr.d]="d" />
@@ -47,28 +94,83 @@ const AXIS_HEIGHT = 24;
           <circle class="partial-dot" [attr.cx]="m.x" [attr.cy]="m.y" r="4" />
         }
         @if (endLabel(); as e) {
-          <text class="end-label" [attr.x]="e.x" [attr.y]="e.y - 10" text-anchor="end">{{ e.text }}</text>
+          <text
+            class="end-label"
+            [attr.x]="e.x"
+            [attr.y]="e.y - 10"
+            text-anchor="end"
+            [textContent]="e.text"
+          ></text>
         }
         @if (activePoint(); as a) {
-          <line class="crosshair" [attr.x1]="a.x" [attr.x2]="a.x" [attr.y1]="plot().top" [attr.y2]="plot().top + plot().height" />
+          <line
+            class="crosshair"
+            [attr.x1]="a.x"
+            [attr.x2]="a.x"
+            [attr.y1]="plot().top"
+            [attr.y2]="plot().top + plot().height"
+          />
           @if (a.y !== null) {
             <circle class="active-dot" [attr.cx]="a.x" [attr.cy]="a.y" r="4" />
           }
         }
       </svg>
 
-      <svg [attr.width]="width()" [attr.height]="volumeHeight + axisHeight" aria-hidden="true" (pointermove)="onPointer($event)">
-        <line class="grid" [attr.x1]="plot().left" [attr.x2]="plot().left + plot().width" [attr.y1]="volumeBase" [attr.y2]="volumeBase" />
-        <text class="tick" [attr.x]="plot().left - 8" [attr.y]="volumeTop" text-anchor="end" dominant-baseline="middle">{{ volumeMaxLabel() }}</text>
-        <text class="tick" [attr.x]="plot().left - 8" [attr.y]="volumeBase" text-anchor="end" dominant-baseline="middle">0</text>
+      <svg
+        [attr.width]="width()"
+        [attr.height]="volumeHeight + axisHeight"
+        aria-hidden="true"
+        (pointermove)="onPointer($event)"
+        (pointerdown)="onPointer($event)"
+      >
+        <line
+          class="grid"
+          [attr.x1]="plot().left"
+          [attr.x2]="plot().left + plot().width"
+          [attr.y1]="volumeBase"
+          [attr.y2]="volumeBase"
+        />
+        <text
+          class="tick"
+          [attr.x]="plot().left - 8"
+          [attr.y]="volumeTop"
+          text-anchor="end"
+          dominant-baseline="middle"
+          [textContent]="volumeMaxLabel()"
+        ></text>
+        <text
+          class="tick"
+          [attr.x]="plot().left - 8"
+          [attr.y]="volumeBase"
+          text-anchor="end"
+          dominant-baseline="middle"
+          [textContent]="'0'"
+        ></text>
         @for (bar of bars(); track bar.index) {
-          <path class="bar" [class.partial]="bar.partial" [class.active]="bar.index === active()" [attr.d]="bar.d" />
+          <path
+            class="bar"
+            [class.partial]="bar.partial"
+            [class.active]="bar.index === active()"
+            [attr.d]="bar.d"
+          />
         }
         @if (activePoint(); as a) {
-          <line class="crosshair" [attr.x1]="a.x" [attr.x2]="a.x" [attr.y1]="volumeTop" [attr.y2]="volumeBase" />
+          <line
+            class="crosshair"
+            [attr.x1]="a.x"
+            [attr.x2]="a.x"
+            [attr.y1]="volumeTop"
+            [attr.y2]="volumeBase"
+          />
         }
         @for (t of years(); track t.index) {
-          <text class="tick" [attr.x]="x(t.index)" [attr.y]="volumeBase + 16" text-anchor="middle">{{ t.label }}</text>
+          <text
+            class="tick"
+            [attr.x]="x(t.index)"
+            [attr.y]="volumeBase + 16"
+            text-anchor="middle"
+            [textContent]="t.label"
+          ></text>
         }
       </svg>
 
@@ -97,7 +199,14 @@ const AXIS_HEIGHT = 24;
       <summary>Show the data as a table</summary>
       <div class="table-wrap">
         <table>
-          <thead><tr><th scope="col">Month</th><th scope="col">Reviews</th><th scope="col">Positive</th><th scope="col">% positive</th></tr></thead>
+          <thead>
+            <tr>
+              <th scope="col">Month</th>
+              <th scope="col">Reviews</th>
+              <th scope="col">Positive</th>
+              <th scope="col">% positive</th>
+            </tr>
+          </thead>
           <tbody>
             @for (p of points(); track p.month) {
               <tr>
@@ -113,34 +222,131 @@ const AXIS_HEIGHT = 24;
     </details>
   `,
   styles: `
-    :host { display: block; }
-    .chart { position: relative; border-radius: 8px; }
-    svg { display: block; overflow: visible; touch-action: pan-y; }
-    svg + svg { margin-top: 20px; }
-    .grid { stroke: var(--grid); stroke-width: 1; }
-    .tick { fill: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-    .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-    .line.partial { stroke-dasharray: 4 4; opacity: 0.6; }
-    .partial-dot { fill: var(--surface); stroke: var(--accent); stroke-width: 2; }
-    .end-label { fill: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
-    .crosshair { stroke: var(--text-muted); stroke-width: 1; }
-    .active-dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
-    .bar { fill: var(--accent); opacity: 0.85; }
-    .bar.partial { opacity: 0.35; }
-    .bar.active { opacity: 1; }
-    .tooltip {
-      position: absolute; top: 0; transform: translateX(-50%); pointer-events: none; display: flex; flex-direction: column;
-      gap: 2px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
-      box-shadow: 0 4px 16px rgb(17 24 39 / 0.08); font-size: 0.8125rem; color: var(--text-muted); white-space: nowrap;
+    :host {
+      display: block;
     }
-    .tooltip strong { color: var(--text); font-size: 0.9375rem; }
-    .legend { color: var(--text-muted); font-size: 0.875rem; margin: 12px 0 8px; }
-    details summary { cursor: pointer; color: var(--accent); font-size: 0.875rem; }
-    .table-wrap { max-height: 320px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
-    th, td { padding: 6px 12px; text-align: right; border-bottom: 1px solid var(--grid); }
-    th[scope='row'], thead th:first-child { text-align: left; font-weight: 500; }
-    thead th { position: sticky; top: 0; background: var(--surface); }
+    .chart {
+      position: relative;
+      border-radius: 8px;
+    }
+    svg {
+      display: block;
+      overflow: visible;
+      touch-action: pan-y;
+    }
+    svg + svg {
+      margin-top: 20px;
+    }
+    .grid {
+      stroke: var(--grid);
+      stroke-width: 1;
+    }
+    .tick {
+      fill: var(--text-muted);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .line {
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 2;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    .line.partial {
+      stroke-dasharray: 4 4;
+      opacity: 0.6;
+    }
+    .partial-dot {
+      fill: var(--surface);
+      stroke: var(--accent);
+      stroke-width: 2;
+    }
+    .end-label {
+      fill: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .crosshair {
+      stroke: var(--text-muted);
+      stroke-width: 1;
+    }
+    .active-dot {
+      fill: var(--accent);
+      stroke: var(--surface);
+      stroke-width: 2;
+    }
+    .bar {
+      fill: var(--accent);
+      opacity: 0.85;
+    }
+    .bar.partial {
+      opacity: 0.35;
+    }
+    .bar.active {
+      opacity: 1;
+    }
+    .tooltip {
+      position: absolute;
+      top: 0;
+      transform: translateX(-50%);
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 8px 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: 0 4px 16px rgb(17 24 39 / 0.08);
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .tooltip strong {
+      color: var(--text);
+      font-size: 0.9375rem;
+    }
+    .legend {
+      color: var(--text-muted);
+      font-size: 0.875rem;
+      margin: 12px 0 8px;
+    }
+    details summary {
+      cursor: pointer;
+      color: var(--accent);
+      font-size: 0.875rem;
+    }
+    .table-wrap {
+      max-height: 320px;
+      overflow: auto;
+      margin-top: 8px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.875rem;
+      font-variant-numeric: tabular-nums;
+    }
+    th,
+    td {
+      padding: 6px 12px;
+      text-align: right;
+      border-bottom: 1px solid var(--grid);
+    }
+    th[scope='row'],
+    thead th:first-child {
+      text-align: left;
+      font-weight: 500;
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      background: var(--surface);
+    }
   `,
 })
 export class TrendChart {
@@ -159,16 +365,28 @@ export class TrendChart {
 
   protected readonly points = computed<ChartPoint[]>(() => toPoints(this.monthly()));
   protected readonly plot = computed<Plot>(() => ({
-    left: MARGIN.left, width: Math.max(1, this.width() - MARGIN.left - MARGIN.right), top: 12, height: PERCENT_HEIGHT - 24,
+    left: MARGIN.left,
+    width: Math.max(1, this.width() - MARGIN.left - MARGIN.right),
+    top: 12,
+    height: PERCENT_HEIGHT - 24,
   }));
   private readonly domain = computed(() => percentDomain(this.points()));
   protected readonly percentTicks = computed(() => percentTicks(this.domain()));
-  protected readonly yPercent = computed(() => linearScale(this.domain(), [this.plot().top + this.plot().height, this.plot().top]));
-  private readonly volumeMax = computed(() => niceCeil(Math.max(0, ...this.points().map((p) => p.total))));
+  /** Values below the domain (only possible for the partial month) sit on the bottom edge. */
+  protected readonly yPercent = computed(() => {
+    const [min, max] = this.domain();
+    const scale = linearScale([min, max], [this.plot().top + this.plot().height, this.plot().top]);
+    return (v: number) => scale(Math.min(max, Math.max(min, v)));
+  });
+  private readonly volumeMax = computed(() =>
+    niceCeil(Math.max(0, ...this.points().map((p) => p.total))),
+  );
   protected readonly volumeMaxLabel = computed(() => formatCompact(this.volumeMax()));
   protected readonly x = (i: number) => bandCenter(i, this.points().length, this.plot());
   protected readonly lines = computed(() => linePaths(this.points(), this.x, this.yPercent()));
-  protected readonly years = computed(() => yearTicks(this.points()));
+  protected readonly years = computed(() =>
+    yearTicks(this.points(), bandWidth(this.points().length, this.plot())),
+  );
   protected readonly description = computed(() => describe(this.points()));
   protected readonly hasPartial = computed(() => this.points().some((p) => p.partial));
 
@@ -176,14 +394,20 @@ export class TrendChart {
     const y = linearScale([0, this.volumeMax()], [this.volumeBase, this.volumeTop]);
     const barWidth = Math.max(1, Math.min(24, bandWidth(this.points().length, this.plot()) - 2));
     return this.points()
-      .map((p, index) => ({ index, partial: p.partial, d: columnPath(this.x(index), barWidth, y(p.total), this.volumeBase) }))
+      .map((p, index) => ({
+        index,
+        partial: p.partial,
+        d: columnPath(this.x(index), barWidth, y(p.total), this.volumeBase),
+      }))
       .filter((bar) => bar.d !== '');
   });
 
   protected readonly partialMarker = computed(() => {
     const pts = this.points();
     const last = pts[pts.length - 1];
-    return last?.partial && last.percent !== null ? { x: this.x(pts.length - 1), y: this.yPercent()(last.percent) } : null;
+    return last?.partial && last.percent !== null
+      ? { x: this.x(pts.length - 1), y: this.yPercent()(last.percent) }
+      : null;
   });
 
   /** Direct label on the latest complete month: the one value worth printing on the chart. */
@@ -191,7 +415,12 @@ export class TrendChart {
     const pts = this.points();
     for (let i = pts.length - 1; i >= 0; i--) {
       const p = pts[i];
-      if (!p.partial && p.percent !== null) return { x: this.x(i), y: this.yPercent()(p.percent), text: formatPercent(round1(p.percent)) };
+      if (!p.partial && p.percent !== null)
+        return {
+          x: this.x(i),
+          y: this.yPercent()(p.percent),
+          text: formatPercent(round1(p.percent)),
+        };
     }
     return null;
   });
@@ -227,7 +456,9 @@ export class TrendChart {
     const destroyRef = inject(DestroyRef);
     afterNextRender(() => {
       if (typeof ResizeObserver === 'undefined') return;
-      const observer = new ResizeObserver(([entry]) => this.width.set(Math.round(entry.contentRect.width)));
+      const observer = new ResizeObserver(([entry]) =>
+        this.width.set(Math.round(entry.contentRect.width)),
+      );
       observer.observe(host);
       destroyRef.onDestroy(() => observer.disconnect());
     });
@@ -245,7 +476,12 @@ export class TrendChart {
 
   protected onKeydown(event: KeyboardEvent): void {
     const count = this.points().length;
-    const moves: Record<string, number> = { ArrowLeft: this.active() - 1, ArrowRight: this.active() + 1, Home: 0, End: count - 1 };
+    const moves: Record<string, number> = {
+      ArrowLeft: this.active() - 1,
+      ArrowRight: this.active() + 1,
+      Home: 0,
+      End: count - 1,
+    };
     if (event.key in moves && count > 0) {
       event.preventDefault();
       this.active.set(Math.min(count - 1, Math.max(0, moves[event.key])));

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using GameLens.Core.Games;
 using GameLens.Publishing;
 
@@ -7,31 +9,33 @@ var dataDirectory = Option("--data", "data");
 var outputDirectory = Option("--out", Path.Combine("web", "public", "data"));
 
 var games = GameCatalog.Load(Path.Combine(AppContext.BaseDirectory, GameCatalog.FileName));
-var reports = new List<ReportDocument>();
-var changed = 0;
 
-foreach (var game in games)
+PublishResult result;
+try
 {
-    var seriesPath = Path.Combine(dataDirectory, game.AppId.ToString(), "monthly.json");
-    if (!File.Exists(seriesPath))
-    {
-        Console.WriteLine($"{game.Name}: no {seriesPath}, skipped (run the collector first)");
-        continue;
-    }
-
-    using var stream = File.OpenRead(seriesPath);
-    var report = ReportBuilder.Build(game, ContractJson.ReadSeries(stream));
-    reports.Add(report);
-
-    var written = PublishedFiles.WriteIfChanged(
-        Path.Combine(outputDirectory, ReportBuilder.ReportPath(report.AppId)), ContractJson.Serialize(report));
-    changed += written ? 1 : 0;
-    Console.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{game.Name}: {report.Totals.Reviews:N0} reviews, {report.Totals.PositivePercent}% positive{(written ? "" : " (unchanged)")}"));
+    result = PublishRun.Publish(games, dataDirectory, outputDirectory);
+}
+catch (InvalidDataException ex)
+{
+    Console.Error.WriteLine($"Invalid data, nothing published: {ex.Message}");
+    return 1;
 }
 
-var indexChanged = PublishedFiles.WriteIfChanged(
-    Path.Combine(outputDirectory, "games.json"), ContractJson.Serialize(ReportBuilder.BuildIndex(reports)));
-Console.WriteLine($"Done: {reports.Count} reports ({changed} changed), index {(indexChanged ? "changed" : "unchanged")} → {outputDirectory}");
+if (!result.Published)
+{
+    Console.Error.WriteLine(
+        $"No monthly.json under {dataDirectory} for: {string.Join(", ", result.Missing)}. Nothing published (run the collector first).");
+    return 1;
+}
+
+foreach (var report in result.Reports)
+{
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+        $"{report.Name}: {report.Totals.Reviews:N0} reviews, {report.Totals.PositivePercent}% positive"));
+}
+
+Console.WriteLine(
+    $"Done: {result.Reports.Count} reports ({result.Changed} changed), index {(result.IndexChanged ? "changed" : "unchanged")} → {outputDirectory}");
 return 0;
 
 string Option(string name, string fallback)

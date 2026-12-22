@@ -102,8 +102,16 @@ internal sealed partial class CollectionRunner(
         }).ConfigureAwait(false);
 
         await store.SaveManifestAsync(manifest, cancellationToken).ConfigureAwait(false);   // final, authoritative save
-        var series = new MonthlySeries(now, BuildSeries(plan, manifest));
-        await store.SaveMonthlyAsync(series, cancellationToken).ConfigureAwait(false);
+        if (failed == 0)
+        {
+            await store.SaveMonthlyAsync(new MonthlySeries(now, BuildSeries(plan, manifest)), cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            // A series with a failed month is wrong either way: stale counts labelled with a newer
+            // asOf, or a missing month the chart would silently join. Keep the previous file.
+            LogSeriesKept(failed);
+        }
 
         var report = new CollectionReport(plan.Count, plan.Count - pending.Count, pending.Count - failed, failed, reviews,
             time.GetElapsedTime(started));
@@ -156,6 +164,9 @@ internal sealed partial class CollectionRunner(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Month}: {Collected} reviews (Steam expected {Expected}) in {Pages} pages")]
     private partial void LogPartitionDone(string month, int collected, int? expected, int pages);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Failed} months failed: previous monthly.json kept; run again to retry")]
+    private partial void LogSeriesKept(int failed);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Month}: failed after retries: {Error}")]
     private partial void LogPartitionFailed(string month, string error);

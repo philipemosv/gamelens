@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "games": [
+    {
+      "appId": 588650,
+      "name": "Dead Cells",
+      "totalReviews": 52306,
+      "positivePercent": 96.4,
+      "reportPath": "reports/588650.json"
+    },
+    {
+      "appId": 1245620,
+      "name": "Elden Ring",
+      "totalReviews": 580209,
+      "positivePercent": 94,
+      "reportPath": "reports/1245620.json"
+    },
+    {
+      "appId": 1145360,
+      "name": "Hades",
+      "totalReviews": 155545,
+      "positivePercent": 98.4,
+      "reportPath": "reports/1145360.json"
+    },
+    {
+      "appId": 367520,
+      "name": "Hollow Knight",
+      "totalReviews": 215838,
+      "positivePercent": 96.9,
+      "reportPath": "reports/367520.json"
+    },
+    {
+      "appId": 1627720,
+      "name": "Lies of P",
+      "totalReviews": 38552,
+      "positivePercent": 93.2,
+      "reportPath": "reports/1627720.json"
+    },
+    {
+      "appId": 814380,
+      "name": "Sekiro",
+      "totalReviews": 103896,
+      "positivePercent": 93.9,
+      "reportPath": "reports/814380.json"
+    }
+  ]
+}

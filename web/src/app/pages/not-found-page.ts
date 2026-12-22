@@ -10,6 +10,14 @@ import { RouterLink } from '@angular/router';
       <p>That game or page doesn't exist. <a routerLink="/">Search for a game</a>.</p>
     </section>
   `,
-  styles: `section { margin-top: 12vh; text-align: center; } p { color: var(--text-muted); }`,
+  styles: `
+    section {
+      margin-top: 12vh;
+      text-align: center;
+    }
+    p {
+      color: var(--text-muted);
+    }
+  `,
 })
 export class NotFoundPage {}

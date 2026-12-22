@@ -56,6 +56,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Check formatting
+        run: npx prettier --check .
+
       # Contract tests read ../contracts and public/data, so the published JSON is checked too.
       - name: Test
         run: npx ng test --watch=false

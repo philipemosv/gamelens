@@ -22,11 +22,27 @@ import { GameSearch } from '../search/game-search';
     </section>
   `,
   styles: `
-    .hero { max-width: 640px; margin: 12vh auto 0; text-align: center; }
-    h1 { font-size: clamp(2rem, 5vw, 3rem); margin-bottom: 12px; }
-    p { color: var(--text-muted); margin: 0 0 32px; font-size: 1.0625rem; }
-    app-game-search { display: block; text-align: left; }
-    .error { color: var(--text); }
+    .hero {
+      max-width: 640px;
+      margin: 12vh auto 0;
+      text-align: center;
+    }
+    h1 {
+      font-size: clamp(2rem, 5vw, 3rem);
+      margin-bottom: 12px;
+    }
+    p {
+      color: var(--text-muted);
+      margin: 0 0 32px;
+      font-size: 1.0625rem;
+    }
+    app-game-search {
+      display: block;
+      text-align: left;
+    }
+    .error {
+      color: var(--text);
+    }
   `,
 })
 export class SearchPage {

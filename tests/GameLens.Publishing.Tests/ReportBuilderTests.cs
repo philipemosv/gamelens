@@ -110,4 +110,29 @@ public class ReportBuilderTests
             Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
         }
     }
+
+    [Fact]
+    public void Build_AMissingMonth_IsRejected()
+    {
+        var gap = new MonthlySeries(Series.AsOf, [new MonthlyScore("2019-03", 1, 0), new MonthlyScore("2019-05", 1, 0)]);
+
+        var ex = Assert.Throws<InvalidDataException>(() => ReportBuilder.Build(Sekiro, gap));
+        Assert.Contains("2019-03 to 2019-05", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Build_APartialMonthBeforeTheLast_IsRejected()
+    {
+        var bad = new MonthlySeries(Series.AsOf, [new MonthlyScore("2019-03", 1, 0, Partial: true), new MonthlyScore("2019-04", 1, 0)]);
+
+        Assert.Throws<InvalidDataException>(() => ReportBuilder.Build(Sekiro, bad));
+    }
+
+    [Fact]
+    public void Build_AcrossAYearBoundary_IsContiguous()
+    {
+        var series = new MonthlySeries(Series.AsOf, [new MonthlyScore("2019-12", 1, 0), new MonthlyScore("2020-01", 1, 0)]);
+
+        Assert.Equal(2, ReportBuilder.Build(Sekiro, series).Monthly.Count);
+    }
 }

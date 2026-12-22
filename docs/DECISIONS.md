@@ -131,6 +131,14 @@ Not changed: no fsync before rename (only matters on power loss for a local tool
 ### D-021: Published aggregates are committed
 - `web/public/data` is 68 KB for six games and contains only aggregates (no review text, no user ids). Committing it makes the site build without running the collector and lets the contract tests check the real files in CI. Raw reviews stay out of Git (`data/`).
 
+### D-022: Fixes from the `reviewer` run on stage 2
+Important:
+- **Blocker: the web data layer and the published data were never committed.** The `.gitignore` rule `data/` matched *every* folder named `data`, including `web/src/app/data/` and `web/public/data/`. Tests passed locally only because the files existed on disk; CI would have failed on missing imports. Rule anchored to the root (`/data/`) and the branch verified from a fresh clone.
+- **A failed month could publish a wrong series.** The collector wrote `monthly.json` even when a month failed: stale counts shown as a complete month under a newer `asOf`, or a missing month that the chart silently joined. Now the previous file is kept when any month fails (same rule as `--series-only`), and `ReportBuilder` rejects non-contiguous months or a partial month that is not the last.
+- **Missing input silently shrank the index.** On a machine with only part of `data/`, the Publisher rewrote `games.json` with fewer games and exited 0. Now it is all or nothing: any game without a series, or any invalid series, writes nothing and exits 1 (`PublishRun`, tested).
+
+Minor: a tap on the chart selects the month under the finger (`pointerdown`); year labels thin out on narrow screens; the partial month no longer sets the % axis (its marker is clamped); Enter with nothing highlighted does nothing; clicking the search field reopens the list; a live region announces the number of matches; page titles reset per state; tests for the index cache, out-of-order report loads (checked by breaking the guard and watching the test fail) and the search page; Prettier check in CI.
+
 ### AI mistakes and fixes (stage 2)
 - **Ran `cat > file` with no input**: the shell waited for stdin and the session hung. Stopped the task; checked that the edits before it were applied.
 - **First chart idea put volume bars and % positive on the same plot with two y axes.** Changed to two stacked charts before writing code (D-020).
@@ -139,6 +147,8 @@ Not changed: no fsync before rename (only matters on power loss for a local tool
 - **Spec files used `node:fs` without Node type definitions**; added `@types/node` for tests only.
 - **The first render showed the "80%" tick of the top chart touching the "5K" tick of the bottom chart.** Found only by taking a screenshot; added a 20 px gap. Tests cannot catch layout collisions.
 - **The Publisher printed `96,9%`** (the machine's culture). Switched console output to the invariant culture; the JSON was already culture-independent.
+- **The `.gitignore` blocker above was mine**: I filtered `git status` output to hide the long list of new web files, which also hid that the `data` folders were missing. Lesson: check `git status --ignored` or a fresh clone, not a filtered list.
+- **Prettier split SVG `<text>` elements over several lines**, adding spaces inside the labels (a test caught `" 80% "`). SVG labels now use `[textContent]`, which a formatter cannot change.
 - **The `!` shell does not load nvm**, so `node --version` showed the system Node 22. Commands load nvm explicitly.
 
 ### AI mistakes and fixes (stage 1)

@@ -11,6 +11,7 @@ public static class ReportBuilder
 
     public static ReportDocument Build(Game game, MonthlySeries series)
     {
+        EnsureContiguous(game, series.Months);
         var positive = series.Months.Sum(m => m.Positive);
         var negative = series.Months.Sum(m => m.Negative);
 
@@ -37,6 +38,31 @@ public static class ReportBuilder
                 .Select(r => new GameIndexEntry(r.AppId, r.Name, r.Totals.Reviews, r.Totals.PositivePercent, ReportPath(r.AppId)))]);
 
     public static string ReportPath(uint appId) => $"reports/{appId}.json";
+
+    /// <summary>
+    /// The chart places months by position: a missing month would silently join its neighbours
+    /// and lower the totals. Only the last month may be partial.
+    /// </summary>
+    private static void EnsureContiguous(Game game, IReadOnlyList<MonthlyScore> months)
+    {
+        for (var i = 0; i < months.Count; i++)
+        {
+            var month = DateOnly.ParseExact(months[i].Month + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            if (i > 0)
+            {
+                var previous = DateOnly.ParseExact(months[i - 1].Month + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                if (month != previous.AddMonths(1))
+                {
+                    throw new InvalidDataException($"{game.Name}: monthly series jumps from {months[i - 1].Month} to {months[i].Month}.");
+                }
+            }
+
+            if (months[i].Partial && i != months.Count - 1)
+            {
+                throw new InvalidDataException($"{game.Name}: only the last month may be partial, but {months[i].Month} is.");
+            }
+        }
+    }
 
     internal static double Percent(int part, int total) =>
         total == 0 ? 0 : Math.Round(100.0 * part / total, 1, MidpointRounding.AwayFromZero);

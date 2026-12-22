@@ -4,9 +4,27 @@ import { GameIndexEntry } from '../data/contract';
 import { GameSearch, filterGames } from './game-search';
 
 const games: GameIndexEntry[] = [
-  { appId: 1145360, name: 'Hades', totalReviews: 155545, positivePercent: 98.4, reportPath: 'reports/1145360.json' },
-  { appId: 367520, name: 'Hollow Knight', totalReviews: 215838, positivePercent: 96.9, reportPath: 'reports/367520.json' },
-  { appId: 1627720, name: 'Lies of P', totalReviews: 38552, positivePercent: 93.2, reportPath: 'reports/1627720.json' },
+  {
+    appId: 1145360,
+    name: 'Hades',
+    totalReviews: 155545,
+    positivePercent: 98.4,
+    reportPath: 'reports/1145360.json',
+  },
+  {
+    appId: 367520,
+    name: 'Hollow Knight',
+    totalReviews: 215838,
+    positivePercent: 96.9,
+    reportPath: 'reports/367520.json',
+  },
+  {
+    appId: 1627720,
+    name: 'Lies of P',
+    totalReviews: 38552,
+    positivePercent: 93.2,
+    reportPath: 'reports/1627720.json',
+  },
 ];
 
 describe('filterGames', () => {
@@ -25,7 +43,10 @@ describe('GameSearch', () => {
   let input: HTMLInputElement;
   let chosen: GameIndexEntry[];
 
-  const options = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('[role=option]'));
+  const options = () =>
+    Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('[role=option]'),
+    );
   const key = async (k: string) => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
     await fixture.whenStable();
@@ -49,7 +70,11 @@ describe('GameSearch', () => {
     input.dispatchEvent(new Event('focus'));
     await fixture.whenStable();
 
-    expect(options().map((o) => o.querySelector('.name')?.textContent)).toEqual(['Hades', 'Hollow Knight', 'Lies of P']);
+    expect(options().map((o) => o.querySelector('.name')?.textContent)).toEqual([
+      'Hades',
+      'Hollow Knight',
+      'Lies of P',
+    ]);
     expect(input.getAttribute('aria-expanded')).toBe('true');
   });
 
@@ -75,6 +100,30 @@ describe('GameSearch', () => {
     await key('ArrowUp');
 
     expect(input.getAttribute('aria-activedescendant')).toBe('game-option-2');
+  });
+
+  it('ignores Enter when no option is highlighted', async () => {
+    input.dispatchEvent(new Event('focus'));
+    await key('Enter');
+
+    expect(chosen).toEqual([]);
+  });
+
+  it('reopens the list on click after Escape', async () => {
+    input.dispatchEvent(new Event('focus'));
+    await key('Escape');
+    input.dispatchEvent(new MouseEvent('click'));
+    await fixture.whenStable();
+
+    expect(options().length).toBe(3);
+  });
+
+  it('announces how many games match', async () => {
+    await type('zelda');
+
+    expect((fixture.nativeElement as HTMLElement).querySelector('[aria-live]')?.textContent).toBe(
+      'No game matches.',
+    );
   });
 
   it('closes with Escape', async () => {

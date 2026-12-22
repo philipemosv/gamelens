@@ -19,7 +19,9 @@ async function render(appId: string, report: Report | Error = partial) {
     getIndex: () => Promise.resolve(index),
     getReport: () => (report instanceof Error ? Promise.reject(report) : Promise.resolve(report)),
   };
-  TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: GameDataService, useValue: fake }] });
+  TestBed.configureTestingModule({
+    providers: [provideRouter([]), { provide: GameDataService, useValue: fake }],
+  });
   const fixture = TestBed.createComponent(ReportPage);
   fixture.componentRef.setInput('appId', appId);
   await fixture.whenStable();
@@ -34,7 +36,9 @@ describe('ReportPage', () => {
 
     expect(el.querySelector('h1')?.textContent).toBe('Sekiro');
     expect(el.querySelector('.hero')?.textContent).toBe('85.8%');
-    expect(el.querySelector('.meta')?.textContent).toContain('183 English reviews since Mar 21, 2019');
+    expect(el.querySelector('.meta')?.textContent).toContain(
+      '183 English reviews since Mar 21, 2019',
+    );
     expect(el.querySelector('.notice')?.textContent).toContain('Partial report.');
   });
 
@@ -43,13 +47,21 @@ describe('ReportPage', () => {
 
     expect(el.querySelector('.notice')).toBeNull();
     expect(Array.from(el.querySelectorAll('section h3')).map((h) => h.textContent)).toEqual([
-      'Difficulty spikes', 'Camera in tight spaces', 'PC performance', 'Combat and parrying', 'Level design', 'Art direction',
+      'Difficulty spikes',
+      'Camera in tight spaces',
+      'PC performance',
+      'Combat and parrying',
+      'Level design',
+      'Art direction',
     ]);
     expect(el.textContent).toContain('42% of analysed negative reviews');
   });
 
   it('renders theme text as text, never as HTML', async () => {
-    const hostile: Report = { ...withThemes, praise: [{ id: 'x', title: '<img src=x onerror=alert(1)>', summary: 's', share: 0.1 }] };
+    const hostile: Report = {
+      ...withThemes,
+      praise: [{ id: 'x', title: '<img src=x onerror=alert(1)>', summary: 's', share: 0.1 }],
+    };
 
     const el = await render('814380', hostile);
 
@@ -67,5 +79,36 @@ describe('ReportPage', () => {
     const el = await render('814380', new Error('network'));
 
     expect(el.querySelector('[role=alert]')?.textContent).toContain('could not be loaded');
+  });
+
+  it('shows only the latest game when an older request finishes last', async () => {
+    let resolveSlow!: (r: Report) => void;
+    const slow = new Promise<Report>((r) => (resolveSlow = r));
+    const other: Report = { ...partial, appId: 1, name: 'Other' };
+    const twoGames: GameIndex = {
+      schemaVersion: 1,
+      games: [
+        ...index.games,
+        { ...index.games[0], appId: 1, name: 'Other', reportPath: 'reports/1.json' },
+      ],
+    };
+    const fake: Partial<GameDataService> = {
+      getIndex: () => Promise.resolve(twoGames),
+      getReport: (path: string) => (path === 'reports/1.json' ? Promise.resolve(other) : slow),
+    };
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), { provide: GameDataService, useValue: fake }],
+    });
+    const fixture = TestBed.createComponent(ReportPage);
+
+    fixture.componentRef.setInput('appId', '814380'); // slow
+    await fixture.whenStable();
+    fixture.componentRef.setInput('appId', '1'); // fast, the one the user wants now
+    await new Promise((r) => setTimeout(r));
+    resolveSlow(partial);
+    await new Promise((r) => setTimeout(r));
+    await fixture.whenStable();
+
+    expect((fixture.nativeElement as HTMLElement).querySelector('h1')?.textContent).toBe('Other');
   });
 });

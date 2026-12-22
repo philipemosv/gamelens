@@ -24,7 +24,13 @@ export type Scale = (value: number) => number;
 export function toPoints(monthly: readonly MonthPoint[]): ChartPoint[] {
   return monthly.map((m) => {
     const total = m.positive + m.negative;
-    return { month: m.month, total, positive: m.positive, percent: total === 0 ? null : (100 * m.positive) / total, partial: m.partial };
+    return {
+      month: m.month,
+      total,
+      positive: m.positive,
+      percent: total === 0 ? null : (100 * m.positive) / total,
+      partial: m.partial,
+    };
   });
 }
 
@@ -43,7 +49,10 @@ export function nearestIndex(x: number, count: number, plot: Plot): number {
   return Math.min(count - 1, Math.max(0, Math.floor(((x - plot.left) / plot.width) * count)));
 }
 
-export function linearScale([d0, d1]: readonly [number, number], [r0, r1]: readonly [number, number]): Scale {
+export function linearScale(
+  [d0, d1]: readonly [number, number],
+  [r0, r1]: readonly [number, number],
+): Scale {
   return (v) => (d1 === d0 ? r0 : r0 + ((v - d0) / (d1 - d0)) * (r1 - r0));
 }
 
@@ -52,7 +61,11 @@ export function linearScale([d0, d1]: readonly [number, number], [r0, r1]: reado
  * A line chart may start above zero (unlike bars); starting at 0 would flatten a 85→95% change.
  */
 export function percentDomain(points: readonly ChartPoint[]): [number, number] {
-  const values = points.map((p) => p.percent).filter((v): v is number => v !== null);
+  // The partial month is left out: one negative review on day 1 (0%) must not flatten the history.
+  const values = points
+    .filter((p) => !p.partial)
+    .map((p) => p.percent)
+    .filter((v): v is number => v !== null);
   if (values.length === 0) return [0, 100];
   return [Math.max(0, Math.floor((Math.min(...values) - 2) / 10) * 10), 100];
 }
@@ -78,7 +91,11 @@ export interface LinePaths {
   readonly partial: string | null;
 }
 
-export function linePaths(points: readonly ChartPoint[], x: (i: number) => number, y: Scale): LinePaths {
+export function linePaths(
+  points: readonly ChartPoint[],
+  x: (i: number) => number,
+  y: Scale,
+): LinePaths {
   const solid: string[] = [];
   let run: string[] = [];
   const flush = () => {
@@ -105,10 +122,27 @@ export function linePaths(points: readonly ChartPoint[], x: (i: number) => numbe
   return { solid, partial };
 }
 
-/** Indices of January months, labelled with the year, for the shared x axis. */
-export function yearTicks(points: readonly ChartPoint[]): { index: number; label: string }[] {
-  const ticks = points.flatMap((p, index) => (p.month.endsWith('-01') ? [{ index, label: p.month.slice(0, 4) }] : []));
-  return ticks.length > 0 || points.length === 0 ? ticks : [{ index: 0, label: formatMonth(points[0].month) }];
+/** Minimum horizontal room for one year label ("2024" at 12px plus a gap). */
+export const MIN_YEAR_LABEL_SPACING = 40;
+
+/**
+ * January months labelled with the year, for the shared x axis. On narrow plots only every
+ * 2nd, 5th or 10th year is labelled so labels never overlap.
+ */
+export function yearTicks(
+  points: readonly ChartPoint[],
+  pxPerMonth = Infinity,
+): { index: number; label: string }[] {
+  const step =
+    [1, 2, 5, 10].find((years) => years * 12 * pxPerMonth >= MIN_YEAR_LABEL_SPACING) ?? 10;
+  const ticks = points.flatMap((p, index) =>
+    p.month.endsWith('-01') && Number(p.month.slice(0, 4)) % step === 0
+      ? [{ index, label: p.month.slice(0, 4) }]
+      : [],
+  );
+  return ticks.length > 0 || points.length === 0
+    ? ticks
+    : [{ index: 0, label: formatMonth(points[0].month) }];
 }
 
 /** Column path with a 4px rounded top and a square base (rounded only when wide enough). */
@@ -124,7 +158,9 @@ export function columnPath(cx: number, width: number, top: number, base: number)
 
 /** Text alternative for screen readers: range, extremes and the latest complete month. */
 export function describe(points: readonly ChartPoint[]): string {
-  const known = points.filter((p) => p.percent !== null && !p.partial) as (ChartPoint & { percent: number })[];
+  const known = points.filter((p) => p.percent !== null && !p.partial) as (ChartPoint & {
+    percent: number;
+  })[];
   if (known.length === 0) return 'No monthly data.';
   const best = known.reduce((a, b) => (b.percent > a.percent ? b : a));
   const worst = known.reduce((a, b) => (b.percent < a.percent ? b : a));

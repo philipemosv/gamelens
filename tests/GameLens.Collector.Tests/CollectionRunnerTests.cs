@@ -249,10 +249,22 @@ public sealed class CollectionRunnerTests : IDisposable
     }
 
     [Fact]
-    public async Task Run_AFailedRerunOfTheOpenMonth_KeepsItsPreviousCountsInTheChart()
+    public async Task Run_AFailedMonthWithNoEarlierCounts_DoesNotWriteASeriesWithAGap()
+    {
+        _steam.WithMonth("2019-03", ["a"]).WithFailingMonth("2019-04").WithMonth("2019-05", ["b"]);
+
+        await RunAsync();
+
+        Assert.False(File.Exists(Path.Combine(GameDir, "monthly.json")));
+    }
+
+    [Fact]
+    public async Task Run_AFailedRerunOfTheOpenMonth_KeepsThePreviousSeriesFileUnchanged()
     {
         _steam.WithMonth("2019-06", ["a", "b"]);
         await RunAsync();
+        var monthlyPath = Path.Combine(GameDir, "monthly.json");
+        var before = File.ReadAllText(monthlyPath);
 
         _steam.WithFailingMonth("2019-06");
         await RunAsync();
@@ -260,8 +272,10 @@ public sealed class CollectionRunnerTests : IDisposable
         var june = Manifest().Months["2019-06"];
         Assert.Equal(PartitionStatus.Failed, june.Status);
         Assert.Equal(1, june.Positive);
-        var series = JsonDocument.Parse(File.ReadAllText(Path.Combine(GameDir, "monthly.json"))).RootElement.GetProperty("months");
-        Assert.Contains(series.EnumerateArray(), m => m.GetProperty("month").GetString() == "2019-06");
+
+        // Same bytes: June keeps its earlier counts *and* its earlier asOf and partial flag, so the
+        // chart never shows a few days of June as a complete month.
+        Assert.Equal(before, File.ReadAllText(monthlyPath));
     }
 
     [Fact]

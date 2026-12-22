@@ -5,7 +5,12 @@ import { formatInteger } from '../shared/format';
 
 /** Case- and accent-insensitive match on any part of the name ("lies" finds "Lies of P"). */
 export function filterGames(games: readonly GameIndexEntry[], query: string): GameIndexEntry[] {
-  const normalize = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+  const normalize = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .toLowerCase()
+      .trim();
   const q = normalize(query);
   return q === '' ? [...games] : games.filter((g) => normalize(g.name).includes(q));
 }
@@ -33,6 +38,7 @@ export function filterGames(games: readonly GameIndexEntry[], query: string): Ga
         [value]="query()"
         (input)="onInput($event)"
         (focus)="open.set(true)"
+        (click)="open.set(true)"
         (blur)="open.set(false)"
         (keydown)="onKeydown($event)"
       />
@@ -52,30 +58,71 @@ export function filterGames(games: readonly GameIndexEntry[], query: string): Ga
               <span class="count">{{ reviews(game) }} reviews</span>
             </li>
           } @empty {
-            <li class="empty" role="option" aria-disabled="true">No game matches "{{ query() }}"</li>
+            <li class="empty" role="option" aria-disabled="true">
+              No game matches "{{ query() }}"
+            </li>
           }
         </ul>
       }
+      <p class="visually-hidden" aria-live="polite">{{ open() ? status() : '' }}</p>
     </div>
   `,
   styles: `
-    .combo { position: relative; }
+    .combo {
+      position: relative;
+    }
     input {
-      width: 100%; padding: 16px 20px; font: inherit; font-size: 1.125rem; color: var(--text);
-      background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+      width: 100%;
+      padding: 16px 20px;
+      font: inherit;
+      font-size: 1.125rem;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
       box-shadow: 0 1px 2px rgb(17 24 39 / 0.04);
     }
-    input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
     ul {
-      position: absolute; z-index: 10; top: calc(100% + 6px); left: 0; right: 0; margin: 0; padding: 6px;
-      list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+      position: absolute;
+      z-index: 10;
+      top: calc(100% + 6px);
+      left: 0;
+      right: 0;
+      margin: 0;
+      padding: 6px;
+      list-style: none;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
       box-shadow: 0 8px 24px rgb(17 24 39 / 0.08);
     }
-    li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 14px; border-radius: 8px; cursor: pointer; }
-    li.active { background: var(--accent-soft); }
-    .name { font-weight: 500; }
-    .count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-    .empty { color: var(--text-muted); cursor: default; }
+    li {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    li.active {
+      background: var(--accent-soft);
+    }
+    .name {
+      font-weight: 500;
+    }
+    .count {
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .empty {
+      color: var(--text-muted);
+      cursor: default;
+    }
   `,
 })
 export class GameSearch {
@@ -86,6 +133,13 @@ export class GameSearch {
   protected readonly open = signal(false);
   protected readonly active = signal(-1);
   protected readonly matches = computed(() => filterGames(this.games(), this.query()));
+
+  protected readonly status = computed(() => {
+    const count = this.matches().length;
+    return count === 0
+      ? 'No game matches.'
+      : `${count} ${count === 1 ? 'game' : 'games'} available.`;
+  });
 
   protected reviews = (game: GameIndexEntry) => formatInteger(game.totalReviews);
 
@@ -109,7 +163,8 @@ export class GameSearch {
         if (count > 0) this.active.set(this.active() <= 0 ? count - 1 : this.active() - 1);
         break;
       case 'Enter': {
-        const game = this.matches()[Math.max(this.active(), 0)];
+        // Only an option the user can see highlighted (and a screen reader announced) is chosen.
+        const game = this.matches()[this.active()];
         if (this.open() && game) {
           event.preventDefault();
           this.choose(game);
