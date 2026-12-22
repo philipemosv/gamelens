@@ -47,6 +47,7 @@ Reviewed before any code and applied to `PROJECT.md`:
 ### D-008: Claude review workflow written by hand
 - **Context:** `/install-github-app` failed: the local `gh` token lacked the `workflow` scope, which GitHub requires to create files under `.github/workflows/` (the API answered 404). It left only an empty branch, which was deleted.
 - **Decision:** write `.github/workflows/claude-review.yml` manually from the official `pr-review-comprehensive` example, pinned to a SHA, with a sticky comment and concurrency cancel to save tokens.
+- **First run on PR #1 showed green but did nothing:** the action skips when the workflow file in the PR differs from the default branch ("workflow validation"). This is a security guard: a PR cannot modify the review workflow to exfiltrate the token. The review starts working after the workflow is merged into `main`.
 - **Credentials:** Philipe installs the Claude GitHub App and creates the `CLAUDE_CODE_OAUTH_TOKEN` secret; the AI never sees it.
 
 ### AI mistakes and fixes (stage 0)
