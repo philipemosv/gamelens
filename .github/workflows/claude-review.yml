@@ -1,0 +1,48 @@
+name: Claude review
+
+# Automated AI code review on every Pull Request (decision D-003).
+# Requires the Claude GitHub App installed on this repository and the
+# CLAUDE_CODE_OAUTH_TOKEN secret (created with `claude setup-token`).
+# To use an API key instead, create ANTHROPIC_API_KEY and swap the input below.
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+# A new push cancels the review of the previous commit (saves tokens).
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read        # read the code
+      pull-requests: write  # post review comments
+      id-token: write       # exchange for a short-lived Claude GitHub App token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          use_sticky_comment: true
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            Review this Pull Request. Read CLAUDE.md first and follow the criteria in
+            .claude/agents/reviewer.md: bugs, security (secrets, injection, broad IAM,
+            personal data), missing tests, hidden cost (unbounded Bedrock/Steam calls,
+            Lambdas without limits, excessive logging) and project rules (English only,
+            versions only in Directory.Packages.props, external services behind interfaces).
+
+            Use inline comments for specific issues and one summary comment ordered by
+            severity (critical, important, minor). If nothing is wrong, say so briefly.
+            Do not pad the review. Write in English.
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
