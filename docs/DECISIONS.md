@@ -38,9 +38,16 @@ Reviewed before any code and applied to `PROJECT.md`:
 9. Clarified that "change record" = PR description + `DECISIONS.md` entry.
 10. Claude Haiku model id must be pinned in stage 3.
 
+### D-007: Fixes from the first `reviewer` run
+- Actions pinned to commit SHAs (a moved or compromised tag cannot change what runs); Dependabot keeps them and NuGet packages updated.
+- `global.json` floor raised to 10.0.116 so CI and the local machine use the same SDK.
+- `SteamAppId.IsValid` added and documented: `default(SteamAppId)` bypasses the constructor and holds 0.
+- Not changed: CI builds in Release while local commands use Debug (no divergence today).
+
 ### AI mistakes and fixes (stage 0)
 - **Assumed `dotnet new xunit` would give xUnit v3.** It generated v2. Fixed by switching to the `xunit.v3` package.
 - **First test run failed:** the .NET 10 SDK refuses VSTest mode for xUnit v3 ("Testing with VSTest target is no longer supported by Microsoft.Testing.Platform on .NET 10 SDK"). Fixed by opting into MTP in `global.json` and removing `Microsoft.NET.Test.Sdk`, `xunit.runner.visualstudio` and `coverlet.collector` (a VSTest-only collector; coverage will come back with an MTP extension when needed).
 - **Build failed on CA1707** (underscores in test names) because analyzers run with warnings as errors. Disabled CA1707 for `tests/` only in `.editorconfig`.
 - **The generated `.editorconfig` had `insert_final_newline = false`**, which made `dotnet format` reject normal files. Changed to `true`.
 - **Branch first created with a Portuguese name** (`etapa-0/...`); renamed to `stage-0/foundation` after the English-only decision.
+- **Tried to call the new `reviewer` subagent in the same session that created it.** Claude Code loads subagents at session start, so it was not found. Ran the same prompt on a Sonnet general-purpose agent instead; from the next session on, `reviewer` and `architect` are available by name.

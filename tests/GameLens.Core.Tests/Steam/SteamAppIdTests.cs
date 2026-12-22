@@ -34,6 +34,13 @@ public class SteamAppIdTests
     }
 
     [Fact]
+    public void Default_IsNotValid()
+    {
+        Assert.False(default(SteamAppId).IsValid);
+        Assert.True(new SteamAppId(814380).IsValid);
+    }
+
+    [Fact]
     public void ToString_ReturnsTheNumber()
     {
         Assert.Equal("814380", new SteamAppId(814380).ToString());

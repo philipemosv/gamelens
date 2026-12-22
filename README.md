@@ -16,7 +16,7 @@ dotnet test
 
 ## How this project is built
 
-Every change goes through a branch and a Pull Request: CI (build, format check, tests) plus an automated Claude Code review.
+Every change goes through a branch and a Pull Request: CI (build, format check, tests) plus an automated Claude Code review through the Claude GitHub App.
 Design and review subagents live in [`.claude/agents/`](.claude/agents/). Decisions, including AI mistakes and how they were fixed, are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 Public Steam data. Not affiliated with Valve.

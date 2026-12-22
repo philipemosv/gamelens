@@ -6,10 +6,14 @@ namespace GameLens.Core.Steam;
 /// Identifier of a Steam application (for example, 814380 for Sekiro).
 /// Wrapping the raw number prevents mixing it up with other integers,
 /// such as review ids or page counts.
+/// Note: like any struct, <c>default(SteamAppId)</c> has <see cref="Value"/> 0 and
+/// skips the constructor check. Check <see cref="IsValid"/> where a value may be unset.
 /// </summary>
 public readonly record struct SteamAppId
 {
     public uint Value { get; }
+
+    public bool IsValid => Value > 0;
 
     public SteamAppId(uint value)
     {
