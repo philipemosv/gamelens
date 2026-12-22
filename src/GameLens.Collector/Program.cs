@@ -7,7 +7,13 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 // Usage: dotnet run --project src/GameLens.Collector -- --app 814380 [--out data] [--parallelism 6] [--rate 5]
-var builder = Host.CreateApplicationBuilder(args);
+// Content root = the executable's folder, so appsettings.json is found even when running from the
+// repo root. Relative output paths (--out data) still resolve against the current directory.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory,
+});
 builder.Configuration.AddCommandLine(args, new Dictionary<string, string>
 {
     ["--app"] = "Collector:AppId",

@@ -55,19 +55,21 @@ Clean look, light background, one accent color (#2447D8), text #111827 and #4B55
 
 Initial games: Elden Ring, Hollow Knight, Sekiro, Hades, Dead Cells, Lies of P (about 2.7 million reviews in total; start with English reviews only).
 
-## 6. Steam API (tested on 2026-12-22)
+## 6. Steam API (verified with live calls on 2026-12-22)
 
-`GET https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/?input_json=...`
+`GET https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/?input_json=...` (URL-encode the whole JSON: cursors contain `+ / =`).
 
-- Parameters: `appid`, `languages` (list; empty = English), `purchase_type` (1 = all), `filter` (0 helpful, 1 recent, 2 updated), `review_type` (0 all, 1 positive, 2 negative), `num_per_page` (max 100), `cursor`, `date_range_start` and `date_range_end` (both together), `filter_offtopic_activity`.
-- Response: `query_summary` (first page only), `reviews`, `cursor`, `total_matching`.
-- The key is optional on this endpoint. HTTP 429 = limit reached. The exact limit was not found.
-- Measured: 4,000 recent Sekiro reviews in 22 s sequentially. Partitioned by month (6 partitions in parallel), 3,740 in 4.1 s, no duplicates.
+- Parameters: `appid`, `languages` (list; empty = English), `purchase_type` (1 = all), `filter` (0 helpful, 1 recent, 2 updated), `review_type` (0 all, 1 positive, 2 negative), `num_per_page` (max 100), `cursor` (`*` for the first page), `date_range_start` and `date_range_end` (both together; Unix seconds; **end is inclusive**), `filter_offtopic_activity` (1 or omitted = exclude flagged review-bomb periods; 0 = include them).
+- Response is wrapped in `{"response": {...}}`: `query_summary` (first page only; counts for the whole queried range), `reviews` (**omitted entirely** for an empty range), `cursor`, `total_matching`.
+- The key is optional on this endpoint. HTTP 429 = limit reached. The exact limit was not found. Stage 1 ran 1,179 calls at 5 requests/s without a single 429.
+- Measured: 4,000 recent Sekiro reviews in 22 s in sequence. Partitioned by month (6 partitions in parallel), 3,740 in 4.1 s, no duplicates. Full Sekiro (English, 103,883 reviews) in 3 min 56 s at 5 requests/s.
+- Steam's `query_summary` count can be off by one from what paging returns (June 2019: 1,566 vs 1,565).
 - Quality: 43% of reviews have fewer than 30 characters; 28% have 100 or more. Filter before spending on AI.
-- Terms: https://steamcommunity.com/dev/apiterms (100,000 calls per day). **Read them before stage 4** (first public demo), especially about storing and displaying user-written review text.
-- Chart over time: `https://store.steampowered.com/appreviewhistogram/{appid}` returns positive and negative counts per month in one call (tested on 2026-12-22 with No Man's Sky, appid 275850: 125 months). **Undocumented** and may change. Documented alternative, not yet tested for this: `GetAppReviews` with `date_range` and `total_matching`, two calls per month. Hide it behind an interface.
-- Store from each review starting in stage 1: review id, date, language and hours played. **Do not store the author's Steam id** or any other data that identifies the person (playtime comes inside the `author` object; keep only the number).
-- Game list: `IStoreService/GetAppList` requires a free key. For the six initial games, suggestions can be a static JSON file, so no key is needed until the catalog opens up.
+- Terms: https://steamcommunity.com/dev/apiterms (100,000 calls per day). No clause about storing review text locally; **displaying excerpts publicly must be checked before stage 4**.
+- Chart over time: the first page of each month's collection returns positive and negative counts for that month in `query_summary`, so the series costs **no extra calls**. The undocumented `appreviewhistogram` was dropped: its counts match neither the English nor the all-language totals (Sekiro, April 2019: 5,262 vs 2,553 / 7,269).
+- Stored per review: id, created and updated dates, language, voted up, hours played at review, helpful votes, primarily Steam Deck, text. **Never the author's Steam id** or anything else that identifies the person.
+- Early access counts: Hades and Dead Cells have thousands of reviews before their official release, so each game has a `reviewsSince` date.
+- Game list: `IStoreService/GetAppList` requires a free key. For the six initial games, a static `games.json` is enough.
 
 ## 7. Target architecture on AWS (designed, not yet tested)
 
