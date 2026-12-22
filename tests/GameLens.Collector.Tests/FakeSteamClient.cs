@@ -16,6 +16,7 @@ internal sealed class FakeSteamClient : ISteamReviewClient
     private int _maxInFlight;
 
     public ConcurrentQueue<(string Month, string Cursor)> Calls { get; } = new();
+    public ConcurrentQueue<int> PageSizes { get; } = new();
     public int MaxInFlight => Volatile.Read(ref _maxInFlight);
     public TimeSpan Latency { get; set; } = TimeSpan.Zero;
 
@@ -65,10 +66,12 @@ internal sealed class FakeSteamClient : ISteamReviewClient
     /// </summary>
     public int HoldUntilInFlight { get; set; }
 
-    public async Task<ReviewPage> GetPageAsync(SteamAppId appId, DateRange range, string cursor, CancellationToken cancellationToken)
+    public async Task<ReviewPage> GetPageAsync(
+        SteamAppId appId, DateRange range, string cursor, CancellationToken cancellationToken, int pageSize = ISteamReviewClient.FullPageSize)
     {
         var month = range.MonthKey;
         Calls.Enqueue((month, cursor));
+        PageSizes.Enqueue(pageSize);
 
         var now = Interlocked.Increment(ref _inFlight);
         int max;

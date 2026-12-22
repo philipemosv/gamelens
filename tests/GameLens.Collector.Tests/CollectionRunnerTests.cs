@@ -14,7 +14,7 @@ namespace GameLens.Collector.Tests;
 public sealed class CollectionRunnerTests : IDisposable
 {
     // "Now" is 2019-06-10, so March to May are closed months and June is the open month.
-    private static readonly Game Sekiro = new("Sekiro", new SteamAppId(814380), new DateOnly(2019, 3, 21));
+    private static readonly Game Sekiro = new("Sekiro", new SteamAppId(814380), new DateOnly(2019, 3, 21), new DateOnly(2019, 3, 21));
 
     private readonly string _output = Path.Combine(Path.GetTempPath(), "gamelens-tests", Guid.NewGuid().ToString("N"));
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2019, 6, 10, 12, 0, 0, TimeSpan.Zero));
@@ -87,7 +87,7 @@ public sealed class CollectionRunnerTests : IDisposable
     [Fact]
     public async Task Run_NeverExceedsMaxParallelism()
     {
-        var since = new Game("Old game", new SteamAppId(1), new DateOnly(2018, 1, 1));   // 18 months
+        var since = new Game("Old game", new SteamAppId(1), new DateOnly(2018, 1, 1), new DateOnly(2018, 1, 1));   // 18 months
         _steam.HoldUntilInFlight = 3;
 
         await new CollectionRunner(_steam, new SteamMetrics(),
@@ -157,11 +157,15 @@ public sealed class CollectionRunnerTests : IDisposable
 
         await RunAsync();
 
-        var series = JsonDocument.Parse(File.ReadAllText(Path.Combine(GameDir, "monthly.json"))).RootElement;
+        var file = JsonDocument.Parse(File.ReadAllText(Path.Combine(GameDir, "monthly.json"))).RootElement;
+        var series = file.GetProperty("months");
+        Assert.Equal(_time.GetUtcNow(), file.GetProperty("asOf").GetDateTimeOffset());
         Assert.Equal("2019-03", series[0].GetProperty("month").GetString());
         Assert.Equal(2, series[0].GetProperty("positive").GetInt32());
         Assert.Equal(1, series[0].GetProperty("negative").GetInt32());
         Assert.Equal(4, series.GetArrayLength());   // March to June, empty months included
+        Assert.False(series[0].GetProperty("partial").GetBoolean());
+        Assert.True(series[3].GetProperty("partial").GetBoolean());   // June is the open month
     }
 
     [Fact]
@@ -256,7 +260,7 @@ public sealed class CollectionRunnerTests : IDisposable
         var june = Manifest().Months["2019-06"];
         Assert.Equal(PartitionStatus.Failed, june.Status);
         Assert.Equal(1, june.Positive);
-        var series = JsonDocument.Parse(File.ReadAllText(Path.Combine(GameDir, "monthly.json"))).RootElement;
+        var series = JsonDocument.Parse(File.ReadAllText(Path.Combine(GameDir, "monthly.json"))).RootElement.GetProperty("months");
         Assert.Contains(series.EnumerateArray(), m => m.GetProperty("month").GetString() == "2019-06");
     }
 

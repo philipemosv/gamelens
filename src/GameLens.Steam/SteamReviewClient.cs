@@ -14,8 +14,6 @@ namespace GameLens.Steam;
 /// </summary>
 internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics, SteamThrottleGate gate) : ISteamReviewClient
 {
-    internal const int PageSize = 100;
-
     // filter=1 sorts by creation date, the same field date_range filters on. With filter=2
     // (updated) a review edited mid-run would move and could be skipped or read twice.
     private const int FilterRecent = 1;
@@ -37,14 +35,15 @@ internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics, S
     });
 
     public async Task<ReviewPage> GetPageAsync(
-        SteamAppId appId, DateRange range, string cursor, CancellationToken cancellationToken)
+        SteamAppId appId, DateRange range, string cursor, CancellationToken cancellationToken,
+        int pageSize = ISteamReviewClient.FullPageSize)
     {
         ArgumentException.ThrowIfNullOrEmpty(cursor);
 
         // If any worker was throttled, every worker waits here before its next page.
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
 
-        using var response = await http.GetAsync(BuildRequestUri(appId, range, cursor), cancellationToken)
+        using var response = await http.GetAsync(BuildRequestUri(appId, range, cursor, pageSize), cancellationToken)
             .ConfigureAwait(false);
 
         // Throws with the status code only. The body is never logged: it contains author ids.
@@ -61,8 +60,16 @@ internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics, S
         return Map(body);
     }
 
-    internal static string BuildRequestUri(SteamAppId appId, DateRange range, string cursor)
+    /// <remarks>
+    /// The full collection and the series-only mode both build their request here, so they can
+    /// only differ in page size (same filters, same language, same date bounds).
+    /// </remarks>
+    internal static string BuildRequestUri(
+        SteamAppId appId, DateRange range, string cursor, int pageSize = ISteamReviewClient.FullPageSize)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, ISteamReviewClient.FullPageSize);
+
         if (range.End <= range.Start)
         {
             throw new ArgumentException("Empty or default date range.", nameof(range));
@@ -71,7 +78,7 @@ internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics, S
         var request = new GetAppReviewsRequest(
             Appid: appId.Value,
             Cursor: cursor,
-            NumPerPage: PageSize,
+            NumPerPage: pageSize,
             Filter: FilterRecent,
             ReviewType: AllReviewTypes,
             PurchaseType: AllPurchaseTypes,

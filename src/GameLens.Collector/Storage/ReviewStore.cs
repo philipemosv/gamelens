@@ -24,8 +24,12 @@ internal sealed class ReviewStore
     {
         _gameDirectory = Path.Combine(rootDirectory, appId.ToString());
         _rawDirectory = Path.Combine(_gameDirectory, "raw");
-        Directory.CreateDirectory(_rawDirectory);
     }
+
+    /// <summary>Creates the folders for a full collection (the series-only mode does not need raw/).</summary>
+    public void EnsureRawDirectory() => Directory.CreateDirectory(_rawDirectory);
+
+    private void EnsureGameDirectory() => Directory.CreateDirectory(_gameDirectory);
 
     public string ManifestPath => Path.Combine(_gameDirectory, "manifest.json");
     public string MonthlyPath => Path.Combine(_gameDirectory, "monthly.json");
@@ -51,12 +55,19 @@ internal sealed class ReviewStore
         WriteAtomicallyAsync(ManifestPath, stream =>
             JsonSerializer.SerializeAsync(stream, manifest, CollectorJson.Context.CollectionManifest, cancellationToken));
 
-    public Task SaveMonthlyAsync(IReadOnlyList<MonthlyScore> series, CancellationToken cancellationToken) =>
+    /// <summary>
+    /// The only writer of monthly.json, used by both the full collection and the series-only mode.
+    /// </summary>
+    public Task SaveMonthlyAsync(MonthlySeries series, CancellationToken cancellationToken) =>
         WriteAtomicallyAsync(MonthlyPath, stream =>
-            JsonSerializer.SerializeAsync(stream, series, CollectorJson.Context.IReadOnlyListMonthlyScore, cancellationToken));
+            JsonSerializer.SerializeAsync(stream, series, CollectorJson.Context.MonthlySeries, cancellationToken));
 
-    private static async Task WriteAtomicallyAsync(string path, Func<Stream, Task> write)
+    /// <summary>A manifest means a full collection exists: that mode owns this game's series.</summary>
+    public bool HasFullCollection => File.Exists(ManifestPath);
+
+    private async Task WriteAtomicallyAsync(string path, Func<Stream, Task> write)
     {
+        EnsureGameDirectory();
         var temp = path + ".tmp";
         try
         {

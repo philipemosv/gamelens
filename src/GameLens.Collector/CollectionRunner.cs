@@ -33,6 +33,7 @@ internal sealed partial class CollectionRunner(
         var plan = MonthPlanner.Plan(game.ReviewsSince, now);
 
         var store = new ReviewStore(settings.OutputDirectory, game.AppId);
+        store.EnsureRawDirectory();
         var manifest = LoadManifestOrNew(store);
         manifest.AppId = game.AppId.Value;
         manifest.Game = game.Name;
@@ -88,7 +89,7 @@ internal sealed partial class CollectionRunner(
                 manifest.Months[partition.Key] = KeepPreviousCountsOnFailure(record, manifest.Months.GetValueOrDefault(partition.Key));
                 await store.SaveManifestAsync(manifest, ct).ConfigureAwait(false);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // A disk hiccup must not abort every other month. The in-memory manifest keeps the
                 // record and the next save (next month, or the end of the run) writes it.
@@ -101,7 +102,7 @@ internal sealed partial class CollectionRunner(
         }).ConfigureAwait(false);
 
         await store.SaveManifestAsync(manifest, cancellationToken).ConfigureAwait(false);   // final, authoritative save
-        var series = BuildSeries(plan, manifest);
+        var series = new MonthlySeries(now, BuildSeries(plan, manifest));
         await store.SaveMonthlyAsync(series, cancellationToken).ConfigureAwait(false);
 
         var report = new CollectionReport(plan.Count, plan.Count - pending.Count, pending.Count - failed, failed, reviews,
@@ -142,10 +143,12 @@ internal sealed partial class CollectionRunner(
 
     private static List<MonthlyScore> BuildSeries(IReadOnlyList<MonthPartition> plan, CollectionManifest manifest) =>
         [.. plan
-            .Select(p => manifest.Months.GetValueOrDefault(p.Key))
-            .Zip(plan, (record, p) => (record, p.Key))
-            .Where(x => x.record is { Positive: not null, Negative: not null })
-            .Select(x => new MonthlyScore(x.Key, x.record!.Positive!.Value, x.record.Negative!.Value))];
+            .Where(p => manifest.Months.GetValueOrDefault(p.Key) is { Positive: not null, Negative: not null })
+            .Select(p =>
+            {
+                var record = manifest.Months[p.Key];
+                return new MonthlyScore(p.Key, record.Positive!.Value, record.Negative!.Value, Partial: p.IsOpen);
+            })];
 
     [LoggerMessage(Level = LogLevel.Information,
         Message = "{Game}: {Months} months, {Skipped} already complete, {Pending} to collect, {Parallelism} at a time")]

@@ -207,4 +207,21 @@ public sealed class SteamReviewClientTests : IDisposable
     {
         Assert.Throws<ArgumentException>(() => SteamReviewClient.BuildRequestUri(Sekiro, default, "*"));
     }
+
+    [Fact]
+    public void BuildRequestUri_SeriesAndFullRequests_DifferOnlyInPageSize()
+    {
+        static Dictionary<string, string> Parse(string uri) =>
+            JsonDocument.Parse(Uri.UnescapeDataString(uri[(uri.IndexOf('=', StringComparison.Ordinal) + 1)..]))
+                .RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetRawText());
+
+        var full = Parse(SteamReviewClient.BuildRequestUri(Sekiro, April2019, "*"));
+        var series = Parse(SteamReviewClient.BuildRequestUri(Sekiro, April2019, "*", pageSize: 1));
+
+        Assert.Equal("100", full["num_per_page"]);
+        Assert.Equal("1", series["num_per_page"]);
+        full.Remove("num_per_page");
+        series.Remove("num_per_page");
+        Assert.Equal(full, series);
+    }
 }
