@@ -106,3 +106,36 @@ My first answers, then the corrected version.
    Missing the key point: the other five **also pause** (shared `SteamThrottleGate`), even without a 429; otherwise they keep sending at 5/s and get throttled too. With an explicit `Retry-After` there is **no jitter**: we wait exactly what Steam asked. Jitter only applies to exponential backoff. What spreads the workers when they all wake up is the token bucket (5 tokens, then one every 200 ms).
 4. **Power cut mid-run: why no half-written file?** *(Not answered.)* Each month is written to `.tmp` and renamed at the end; a rename is atomic. Leftover `.tmp` files are ignored. On the next run, complete closed months are skipped; missing, failed and the open month are collected again.
 5. **Steam says 1,566, we collected 1,565. Complete? And 400?** *(Right.)* Accepted shortfall is max(5, 1%). 400 of 2,500 is `Failed` and recollected next run, and a truncated result never overwrites an existing good file.
+
+## Stage 2: screens from local JSON (data contract, Angular, accessible chart)
+
+### The data contract as a bulletin board
+- The back end pins finished results on a board (`web/public/data/*.json`); the front end only reads the board. Neither knows how the other works.
+- .NET comparison: like a public DTO of an API, versioned (`schemaVersion`). Changing it breaks clients, so it is changed on purpose, with a new version.
+- In stage 6 the board becomes an API returning the same JSON. The front end keeps the same `GameDataService` and only the base URL changes.
+
+### Deterministic output
+- Same input, same bytes. Fixed property order, fixed formatting, and no "now" from the clock (`asOf` comes from the data).
+- Why: Git shows a diff only when the data really changed, and golden-file tests can compare byte for byte.
+- SQL Server comparison: like an `ORDER BY` on every query you compare. Without it, two identical result sets can come back in a different order.
+
+### Runtime validation of JSON
+- TypeScript interfaces disappear when compiled to JavaScript; `http.get<Report>()` only *claims* the type. If the file is wrong, the error shows up later as `undefined` deep in a template.
+- `parseReport` checks each field once, at the border, and fails with a clear message. Same idea as validating an incoming message from RabbitMQ before handling it, instead of trusting the producer.
+
+### The open month
+- The current month is still growing. It is flagged `partial`, drawn dashed, and left out of the headline label, so a month with 10 days of data is not read as a real drop or spike.
+
+### Signals and zoneless Angular
+- A signal is a value that knows who reads it. When it changes, Angular updates only what depends on it.
+- Before, Zone.js patched every browser event and asked "did anything change?" after each one. Zoneless drops that patching: smaller bundle, fewer surprises.
+- .NET comparison: close to `INotifyPropertyChanged`, but dependencies are tracked automatically (`computed` re-runs only when what it read changes).
+
+### Accessible combobox
+- A text field plus a list of suggestions, following the WAI-ARIA combobox pattern: `role="combobox"`, `aria-expanded`, `aria-activedescendant` points at the highlighted option, arrow keys move, Enter selects, Escape closes.
+- Focus stays in the text field the whole time; the list only shows which option is active. Screen readers announce it through `aria-activedescendant`.
+
+### Accessible chart
+- A picture is useless to a screen reader, so the chart offers three alternatives: a short text summary (range, highest, lowest, latest), keyboard reading month by month with a live region, and a full data table.
+- One measure per y axis. Two different measures (% and count) get two charts that share the x axis.
+- Check colors with a tool (contrast ratios), and look at a real render: tests check numbers, not whether labels collide.
