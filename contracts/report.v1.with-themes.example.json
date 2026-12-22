@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "appId": 814380,
+  "name": "Sekiro",
+  "asOf": "2019-06-10T12:00:00+00:00",
+  "language": "english",
+  "reviewsSince": "2019-03-21",
+  "releaseDate": "2019-03-21",
+  "totals": {
+    "reviews": 183,
+    "positive": 157,
+    "negative": 26,
+    "positivePercent": 85.8
+  },
+  "analysis": {
+    "reviewsAnalyzed": 120,
+    "from": "2019-03-21",
+    "to": "2019-06-09"
+  },
+  "complaints": [
+    {
+      "id": "difficulty-spikes",
+      "title": "Difficulty spikes",
+      "summary": "Some bosses feel far harder than the areas before them.",
+      "share": 0.42
+    },
+    {
+      "id": "camera",
+      "title": "Camera in tight spaces",
+      "summary": "The camera loses the target near walls and in small rooms.",
+      "share": 0.31
+    },
+    {
+      "id": "pc-performance",
+      "title": "PC performance",
+      "summary": "Stutter and frame drops on some hardware.",
+      "share": 0.12
+    }
+  ],
+  "praise": [
+    {
+      "id": "combat",
+      "title": "Combat and parrying",
+      "summary": "Deflecting attacks makes fights tense and rewarding.",
+      "share": 0.58
+    },
+    {
+      "id": "level-design",
+      "title": "Level design",
+      "summary": "Vertical, interconnected areas worth exploring.",
+      "share": 0.27
+    },
+    {
+      "id": "art-direction",
+      "title": "Art direction",
+      "summary": "A striking take on Sengoku-era Japan.",
+      "share": 0.19
+    }
+  ],
+  "monthly": [
+    {
+      "month": "2019-03",
+      "positive": 100,
+      "negative": 20
+    },
+    {
+      "month": "2019-04",
+      "positive": 0,
+      "negative": 0
+    },
+    {
+      "month": "2019-05",
+      "positive": 50,
+      "negative": 5
+    },
+    {
+      "month": "2019-06",
+      "positive": 7,
+      "negative": 1,
+      "partial": true
+    }
+  ]
+}

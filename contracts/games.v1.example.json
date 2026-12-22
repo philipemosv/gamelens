@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "games": [
+    {
+      "appId": 814380,
+      "name": "Sekiro",
+      "totalReviews": 183,
+      "positivePercent": 85.8,
+      "reportPath": "reports/814380.json"
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+using GameLens.Core.Games;
+using GameLens.Core.Reviews;
+
+namespace GameLens.Publishing;
+
+/// <summary>Turns collected data into the public contract. Pure: same input, same output.</summary>
+public static class ReportBuilder
+{
+    public const int SchemaVersion = 1;
+    public const string Language = "english";
+
+    public static ReportDocument Build(Game game, MonthlySeries series)
+    {
+        var positive = series.Months.Sum(m => m.Positive);
+        var negative = series.Months.Sum(m => m.Negative);
+
+        return new ReportDocument(
+            SchemaVersion,
+            game.AppId.Value,
+            game.Name,
+            AsOf: TruncateToSeconds(series.AsOf),
+            Language,
+            game.ReviewsSince,
+            game.ReleaseDate,
+            new ReportTotals(positive + negative, positive, negative, Percent(positive, positive + negative)),
+            Analysis: null,
+            Complaints: [],
+            Praise: [],
+            Monthly: [.. series.Months.Select(m => new MonthPoint(m.Month, m.Positive, m.Negative, m.Partial ? true : null))]);
+    }
+
+    public static GameIndexDocument BuildIndex(IEnumerable<ReportDocument> reports) =>
+        new(SchemaVersion,
+            [.. reports
+                .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.AppId)
+                .Select(r => new GameIndexEntry(r.AppId, r.Name, r.Totals.Reviews, r.Totals.PositivePercent, ReportPath(r.AppId)))]);
+
+    public static string ReportPath(uint appId) => $"reports/{appId}.json";
+
+    internal static double Percent(int part, int total) =>
+        total == 0 ? 0 : Math.Round(100.0 * part / total, 1, MidpointRounding.AwayFromZero);
+
+    private static DateTimeOffset TruncateToSeconds(DateTimeOffset value)
+    {
+        var utc = value.ToUniversalTime();
+        return new DateTimeOffset(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerSecond), TimeSpan.Zero);
+    }
+}

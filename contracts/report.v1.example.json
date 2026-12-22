@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "appId": 814380,
+  "name": "Sekiro",
+  "asOf": "2019-06-10T12:00:00+00:00",
+  "language": "english",
+  "reviewsSince": "2019-03-21",
+  "releaseDate": "2019-03-21",
+  "totals": {
+    "reviews": 183,
+    "positive": 157,
+    "negative": 26,
+    "positivePercent": 85.8
+  },
+  "analysis": null,
+  "complaints": [],
+  "praise": [],
+  "monthly": [
+    {
+      "month": "2019-03",
+      "positive": 100,
+      "negative": 20
+    },
+    {
+      "month": "2019-04",
+      "positive": 0,
+      "negative": 0
+    },
+    {
+      "month": "2019-05",
+      "positive": 50,
+      "negative": 5
+    },
+    {
+      "month": "2019-06",
+      "positive": 7,
+      "negative": 1,
+      "partial": true
+    }
+  ]
+}
