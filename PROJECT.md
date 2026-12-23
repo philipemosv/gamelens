@@ -42,7 +42,7 @@ Issue → architecture → implementation → code review → change record → 
 - All work on a branch with a Pull Request, even as a solo developer.
 - Automatic review on every PR with Claude Code GitHub Actions (`/install-github-app`). Costs tokens per PR.
 - **Change record:** the PR description, plus an entry in `docs/DECISIONS.md` whenever a decision was made. No separate changelog.
-- The product's AI has its own evaluation: a set of reviews labeled by me to measure whether the themes are right.
+- The product's AI has its own evaluation, automatic: a stronger LLM judges a seeded sample of reviews against the published themes (D-035). The owner chose not to label reviews by hand.
 
 ## 5. Screens
 
@@ -54,6 +54,8 @@ Clean look, light background, one accent color (#2447D8), text #111827 and #4B55
 4. Footer: "Public Steam data. Not affiliated with Valve."
 
 Initial games: Elden Ring, Hollow Knight, Sekiro, Hades, Dead Cells, Lies of P (about 2.7 million reviews in total; start with English reviews only).
+
+**Target scope (decided in stage 3, D-034): any Steam game, on demand.** The six games are the starting set, not the limit. When someone opens a game that has no report, the analysis is queued and runs in a few minutes; the result is stored and refreshed later. Nothing is precomputed for the whole catalogue (most games have too few reviews for themes). Themes need only a recent sample of reviews, so on-demand collection stops when the sample is reached; the full history is needed only for the monthly chart, which has a light mode (one review per month). Because a visitor can trigger paid work, on-demand analysis needs daily spend and abuse caps.
 
 ## 6. Steam API (verified with live calls on 2026-12-22)
 
@@ -78,7 +80,7 @@ Browser → CloudFront + S3 (site, suggestions and finished reports)
         → API Gateway + Lambda (requests an analysis, shows progress)
              → SQS (requests) → planner Lambda (splits by language and month)
              → SQS + dead-letter queue → collector Lambda (max. 5 concurrent) → Steam API
-             → S3 (raw data) → SQS → filter + embeddings Lambda (Bedrock, Titan Text Embeddings V2)
+             → S3 (raw data) → SQS → filter + embeddings Lambda (Bedrock, Cohere Embed v4: 96 texts per call)
              → Aurora Serverless v2 (PostgreSQL + pgvector)
              → last chunk completed → summary Lambda (theme writer behind IThemeWriter: DeepSeek API; Bedrock as an option)
 ```
@@ -106,9 +108,9 @@ Each stage ends with something that can be demonstrated.
 | 2 | Angular screens reading local JSON files, with the chart over time | Separating ready-made data from processing |
 | 3 | AWS account with MFA and a budget alert. Filter, embeddings and themes for 1 game, running locally: embeddings on Bedrock, themes from an LLM API (DeepSeek) | Permissions (IAM), embeddings, clustering, LLM, evaluation |
 | 4 | Site and report published (**first online demo**) | S3, CloudFront, CDK |
-| 5 | Collection through queues and Lambdas | SQS, dead-letter queue, idempotency, retries, maximum concurrency |
-| 6 | API, Aurora and pgvector | API Gateway, serverless database, indexes |
-| 7 | All six games, metrics dashboard, AI evaluation in CI, README with the diagram | Observability, cost |
+| 5 | Collection and analysis through queues and Lambdas, triggered on demand for any game (sample-only collection) | SQS, dead-letter queue, idempotency, retries, maximum concurrency |
+| 6 | API, Aurora and pgvector; report cache per game, "analysis in progress" state | API Gateway, serverless database, indexes |
+| 7 | Any game on demand with daily spend and abuse caps, metrics dashboard, AI evaluation in CI, README with the diagram | Observability, cost |
 
 ## 9. Future phase (after stage 7, do not start earlier)
 

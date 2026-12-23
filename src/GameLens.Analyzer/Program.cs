@@ -16,12 +16,14 @@ using Microsoft.Extensions.Options;
 // Usage (from the repository root):
 //   dotnet run --project src/GameLens.Analyzer -- --app 814380 --dry-run    sample + cost estimate, no calls
 //   dotnet run --project src/GameLens.Analyzer -- --app 814380              embeddings (Bedrock) + themes (DeepSeek)
-// Options: [--data data]. Needs a full collection (data/{appId}/raw). Writes data/{appId}/analysis/themes.json.
+//   dotnet run --project src/GameLens.Analyzer -- --app 814380 --evaluate [--dry-run]  judge the published themes → docs/eval/{appId}.md
+// Options: [--data data] [--eval-out docs/eval]. Needs a full collection (data/{appId}/raw). Writes data/{appId}/analysis/themes.json.
 // Credentials: AWS through the profile "gamelens" of a least-privilege IAM user (D-028);
 // DeepSeek key through dotnet user-secrets. Neither is ever read from a file in the repository.
 
 var dryRun = args.Contains("--dry-run", StringComparer.Ordinal);
-var configArgs = args.Where(a => a != "--dry-run").ToArray();
+var evaluate = args.Contains("--evaluate", StringComparer.Ordinal);
+var configArgs = args.Where(a => a is not "--dry-run" and not "--evaluate").ToArray();
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
@@ -33,6 +35,7 @@ builder.Configuration.AddCommandLine(configArgs, new Dictionary<string, string>
 {
     ["--app"] = "App",
     ["--data"] = "DataDirectory",
+    ["--eval-out"] = "EvalDirectory",
 });
 
 builder.Services.AddOptions<AnalyzerOptions>()
@@ -59,8 +62,9 @@ builder.Services.AddSingleton<IEmbeddingClient>(_ =>
 {
     var region = builder.Configuration["Aws:Region"] ?? "us-east-1";
     var profile = builder.Configuration["Aws:Profile"];
+    var provider = builder.Configuration["Embeddings:Provider"] ?? "Cohere";
     // Lazy: a dry run never touches AWS, so it works before the account exists.
-    return new TitanEmbeddingClient(new Lazy<IAmazonBedrockRuntime>(() =>
+    var runtime = new Lazy<IAmazonBedrockRuntime>(() =>
     {
         if (!string.IsNullOrWhiteSpace(profile) && Environment.GetEnvironmentVariable("AWS_PROFILE") is null)
         {
@@ -74,9 +78,25 @@ builder.Services.AddSingleton<IEmbeddingClient>(_ =>
             RetryMode = Amazon.Runtime.RequestRetryMode.Adaptive,
             MaxErrorRetry = 8,
         });
-    }));
+    });
+    return provider switch
+    {
+        "Cohere" => (IEmbeddingClient)new CohereEmbeddingClient(runtime),
+        "Titan" => new TitanEmbeddingClient(runtime),
+        _ => throw new OptionsValidationException("Embeddings", typeof(IEmbeddingClient), [$"Embeddings:Provider must be Cohere or Titan, not '{provider}'."]),
+    };
 });
 builder.Services.AddSingleton<ThemeAnalyzer>();
+builder.Services.AddOptions<EvalOptions>().Bind(builder.Configuration.GetSection(EvalOptions.SectionName))
+    .Validate(o => o.ReviewsPerPolarity >= 10 && o.ReviewsPerCall is >= 1 and <= 50 && o.MaxCallsPerRun >= 1, "Evaluation options out of range.")
+    .ValidateOnStart();
+builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<EvalOptions>>().Value);
+builder.Services.AddHttpClient<IThemeJudge, DeepSeekThemeJudge>((sp, http) =>
+{
+    http.BaseAddress = sp.GetRequiredService<DeepSeekOptions>().BaseAddress;
+    http.Timeout = TimeSpan.FromSeconds(300);   // thinking takes longer
+});
+builder.Services.AddSingleton<ThemeEvaluator>();
 
 using var host = builder.Build();
 
@@ -129,6 +149,14 @@ catch (InsufficientReviewsException ex)
 
 var analysisDirectory = Path.Combine(gameDirectory, "analysis");
 using var cache = new AnalysisCache(analysisDirectory);
+var themesPath = Path.Combine(analysisDirectory, "themes.json");
+var assignmentsPath = Path.Combine(analysisDirectory, "assignments.json");
+
+if (evaluate)
+{
+    return await EvaluateAsync();
+}
+
 var analyzer = host.Services.GetRequiredService<ThemeAnalyzer>();
 var attempts = host.Services.GetRequiredService<DeepSeekOptions>().MaxAttempts;
 var plan = analyzer.Plan(sample, cache, attempts);
@@ -150,12 +178,16 @@ if (dryRun)
 
 try
 {
-    var result = await analyzer.RunAsync(game.Name, plan, cache, cancellation.Token);
+    var (result, assignments) = await analyzer.RunAsync(game.Name, plan, cache, cancellation.Token);
 
-    // Written only after everything succeeded: a failed run keeps the previous themes.json.
-    var path = Path.Combine(analysisDirectory, "themes.json");
-    await File.WriteAllBytesAsync(path + ".tmp", AnalysisJson.Serialize(result), cancellation.Token);
+    // Written only after everything succeeded: a failed run keeps the previous files.
+    var path = themesPath;
+    var themesBytes = AnalysisJson.Serialize(result);
+    await File.WriteAllBytesAsync(path + ".tmp", themesBytes, cancellation.Token);
+    await File.WriteAllBytesAsync(assignmentsPath + ".tmp",
+        AnalysisJson.Serialize(new AssignmentsFile(AnalysisJson.Sha256(themesBytes), assignments)), cancellation.Token);
     File.Move(path + ".tmp", path, overwrite: true);
+    File.Move(assignmentsPath + ".tmp", assignmentsPath, overwrite: true);
 
     foreach (var (label, themes) in new[] { ("Complaints", result.Complaints), ("Praise", result.Praise) })
     {
@@ -181,4 +213,65 @@ catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
 {
     await Console.Error.WriteLineAsync("Cancelled. Embeddings done so far are cached.");
     return 130;
+}
+
+async Task<int> EvaluateAsync()
+{
+    var evalOptions = host.Services.GetRequiredService<EvalOptions>();
+    var evaluator = host.Services.GetRequiredService<ThemeEvaluator>();
+    var assignmentsFile = AnalysisJson.ReadAssignments(assignmentsPath);
+    if (!File.Exists(themesPath) || assignmentsFile is null)
+    {
+        await Console.Error.WriteLineAsync($"No themes.json or assignments.json in {analysisDirectory}. Run the analysis first.");
+        return 2;
+    }
+
+    var themesBytes = await File.ReadAllBytesAsync(themesPath, cancellation.Token);
+    if (AnalysisJson.Sha256(themesBytes) != assignmentsFile.ThemesSha256)
+    {
+        await Console.Error.WriteLineAsync("assignments.json belongs to another themes.json (theme ids change between runs). Run the analysis again.");
+        return 2;
+    }
+
+    var analysis = System.Text.Json.JsonSerializer.Deserialize(themesBytes, AnalysisJsonPublic.AnalysisResult)!;
+    var calls = evaluator.PlannedCalls;
+    var usd = calls * deepSeekAttempts() * (evalOptions.EstimatedInputTokensPerCall / 1_000_000m * options.ThemeInputPricePerMillionTokens
+        + evalOptions.EstimatedOutputTokensPerCall / 1_000_000m * options.ThemeOutputPricePerMillionTokens);
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"""
+        {game.Name}: evaluating {analysis.Complaints.Count} complaints and {analysis.Praise.Count} praise themes
+          sample:         up to {evalOptions.ReviewsPerPolarity} reviews per polarity, {evalOptions.ReviewsPerCall} per judge call
+          judge calls:    up to {calls} (cap {evalOptions.MaxCallsPerRun} new; cached answers are free)
+          estimated cost: ~US$ {decimal.Round(usd, 4)} (worst case, every call retried)
+        """));
+    if (dryRun)
+    {
+        Console.WriteLine("Dry run: no call made.");
+        return 0;
+    }
+
+    try
+    {
+        var result = await evaluator.RunAsync(game.Name, analysis, sample, assignmentsFile.Assignments, cache,
+            DateOnly.FromDateTime(DateTime.UtcNow), cancellation.Token);
+        var outDirectory = builder.Configuration["EvalDirectory"] ?? Path.Combine("docs", "eval");
+        Directory.CreateDirectory(outDirectory);
+        var outPath = Path.Combine(outDirectory, $"{game.AppId}.md");
+        await File.WriteAllTextAsync(outPath, EvalReport.ToMarkdown(result), cancellation.Token);
+        foreach (var p in result.Polarities)
+        {
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  {p.Polarity}: agreement {p.Metrics.Agreement:P0}, lenient {p.Metrics.LenientAgreement:P0}, kappa {p.Metrics.Kappa:F2}, missed topics {p.Missed.Count}"));
+        }
+
+        Console.WriteLine($"Written {outPath}.");
+        return 0;
+    }
+    catch (Exception ex) when (ex is CostLimitExceededException or ThemeAnalysisException or ThemeWriterException
+        or InvalidDataException or System.Text.Json.JsonException or IOException)
+    {
+        await Console.Error.WriteLineAsync($"Evaluation failed: {ex.Message} Judge answers so far are cached.");
+        return 1;
+    }
+
+    int deepSeekAttempts() => host.Services.GetRequiredService<DeepSeekOptions>().MaxAttempts;
 }

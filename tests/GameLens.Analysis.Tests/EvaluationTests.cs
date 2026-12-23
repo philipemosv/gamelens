@@ -1,0 +1,171 @@
+using System.Globalization;
+
+using GameLens.Core.Analysis;
+
+namespace GameLens.Analysis.Tests;
+
+public sealed class EvaluationTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "gamelens-eval-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_dir))
+        {
+            Directory.Delete(_dir, recursive: true);
+        }
+    }
+
+    private static readonly IReadOnlyList<string> NoAlso = [];
+
+    [Fact]
+    public void Kappa_MatchesTheTextbookExample()
+    {
+        // 50 items: both yes 20, A yes/B no 5, A no/B yes 10, both no 15 → po 0.7, pe 0.5, kappa 0.4.
+        int[][] confusion = [[20, 5], [10, 15]];
+
+        Assert.Equal(0.4, EvalMetrics.Kappa(confusion), 6);
+    }
+
+    [Fact]
+    public void Compute_CountsAgreementPrecisionRecallAndLenientMatches()
+    {
+        var metrics = EvalMetrics.Compute(["a", "b"],
+        [
+            ("a", "a", NoAlso),
+            ("a", "b", ["a"]),      // judge's main is b, but it also sees a: lenient match
+            ("b", "b", NoAlso),
+            ("none", "a", NoAlso),
+        ]);
+
+        Assert.Equal(["a", "b", "none"], metrics.Labels);
+        Assert.Equal(0.5, metrics.Agreement);
+        Assert.Equal(0.75, metrics.LenientAgreement);
+        Assert.Equal(0.5, metrics.Precision[0]);        // pipeline put 2 in a, judge agrees with 1
+        Assert.Equal(0.5, metrics.Recall[0]);           // judge put 2 in a, pipeline had 1 of them
+        Assert.Null(metrics.Recall[2]);                 // judge never said none
+    }
+
+    private static List<SampledReview> Reviews(int count) =>
+        [.. Enumerable.Range(1, count).Select(i => new SampledReview(i.ToString("D4", CultureInfo.InvariantCulture), false, TestData.Now, $"Review number {i} about topic {i % 3}."))];
+
+    [Fact]
+    public void Draw_IsSeededAndOnlyUsesReviewsWithAnAssignment()
+    {
+        var reviews = Reviews(100);
+        var assignments = reviews.Take(80).ToDictionary(r => r.Id, r => (string?)"a");
+
+        var first = EvalSampler.Draw(reviews, assignments, 30, 7);
+        var again = EvalSampler.Draw(reviews, assignments, 30, 7);
+
+        Assert.Equal(30, first.Count);
+        Assert.Equal(first.Select(i => i.Id), again.Select(i => i.Id));
+        Assert.All(first, i => Assert.True(assignments.ContainsKey(i.Id)));
+    }
+
+    private static readonly JudgeRequest Request = new("Sekiro", Polarity.Negative,
+        [new(1, "Camera", "The camera fails in small rooms.")],
+        ["the camera gets stuck behind walls every single time i fight a boss in a small room", "great game"]);
+
+    [Fact]
+    public void ValidateLabels_WrongCountOrUnknownTheme_IsRejected()
+    {
+        Assert.NotEmpty(JudgeValidator.Validate(new JudgeAnswer([new(1, [])], "m"), Request));
+        Assert.NotEmpty(JudgeValidator.Validate(new JudgeAnswer([new(1, []), new(5, [])], "m"), Request));
+        Assert.Empty(JudgeValidator.Validate(new JudgeAnswer([new(1, []), new(0, [])], "m"), Request));
+    }
+
+    [Fact]
+    public void ValidateMissed_CopiedTextOrBadReviewNumbers_IsRejected()
+    {
+        var copied = new MissedTopicsAnswer([new("Camera", "The camera gets stuck behind walls every single time i fight a boss.", [1])], "m");
+        var badNumbers = new MissedTopicsAnswer([new("Music", "Players love the soundtrack.", [3])], "m");
+
+        Assert.NotEmpty(JudgeValidator.Validate(copied, Request));
+        Assert.NotEmpty(JudgeValidator.Validate(badNumbers, Request));
+    }
+
+    private static AnalysisResult Analysis() => new(new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 1), 200, 100, 100, "e", "t",
+        [new("camera", "Camera", "The camera fails in small rooms.", 0.5, 50)],
+        [new("combat", "Combat", "Combat feels great.", 0.6, 60)]);
+
+    private static (ReviewSample Sample, Dictionary<string, string?> Assignments) Data()
+    {
+        var negative = Reviews(100);
+        var positive = Enumerable.Range(101, 100).Select(i => new SampledReview(i.ToString("D4", CultureInfo.InvariantCulture), true, TestData.Now, $"Positive review {i}.")).ToList();
+        var assignments = negative.ToDictionary(r => r.Id, r => r.Text.EndsWith("topic 0.", StringComparison.Ordinal) ? null : (string?)"camera");
+        foreach (var r in positive)
+        {
+            assignments[r.Id] = "combat";
+        }
+
+        return (new ReviewSample(new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 1), 12, 100, 100, positive, negative), assignments);
+    }
+
+    [Fact]
+    public async Task Run_ComputesMetricsPerPolarity_AndReusesCachedAnswers()
+    {
+        var judge = new FakeJudge();
+        var evaluator = new ThemeEvaluator(judge, new EvalOptions { ReviewsPerPolarity = 30, ReviewsPerCall = 10 });
+        var (sample, assignments) = Data();
+        using var cache = new AnalysisCache(_dir);
+
+        var result = await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
+        var calls = judge.Calls;
+        await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
+
+        Assert.Equal(8, calls);                         // 3 label batches + 1 missed, per polarity
+        Assert.Equal(evaluator.PlannedCalls, calls);
+        Assert.Equal(calls, judge.Calls);               // second run fully cached
+        Assert.Equal(1.0, result.Polarities[0].Metrics.Agreement);   // the fake judge agrees with the pipeline
+    }
+
+    [Fact]
+    public async Task Run_OverTheCallCap_StopsBeforeTheNextCall()
+    {
+        var judge = new FakeJudge();
+        var evaluator = new ThemeEvaluator(judge, new EvalOptions { ReviewsPerPolarity = 30, ReviewsPerCall = 10, MaxCallsPerRun = 2 });
+        var (sample, assignments) = Data();
+        using var cache = new AnalysisCache(_dir);
+
+        await Assert.ThrowsAsync<CostLimitExceededException>(() =>
+            evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken));
+        Assert.Equal(2, judge.Calls);
+    }
+
+    [Fact]
+    public async Task Report_HasMetricsAndThemeTitles_ButNoReviewText()
+    {
+        var evaluator = new ThemeEvaluator(new FakeJudge(), new EvalOptions { ReviewsPerPolarity = 30, ReviewsPerCall = 10 });
+        var (sample, assignments) = Data();
+        using var cache = new AnalysisCache(_dir);
+        var result = await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
+
+        var markdown = EvalReport.ToMarkdown(result);
+
+        Assert.Contains("Cohen's kappa", markdown, StringComparison.Ordinal);
+        Assert.Contains("| Camera |", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Review number", markdown, StringComparison.Ordinal);
+    }
+
+    /// <summary>Agrees with the pipeline: a negative review is about the camera unless it ends with "topic 0.".</summary>
+    private sealed class FakeJudge : IThemeJudge
+    {
+        public int Calls { get; private set; }
+
+        public string ModelKey => "fake-judge";
+
+        public Task<JudgeAnswer> LabelAsync(JudgeRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new JudgeAnswer(
+                [.. request.Reviews.Select(r => new JudgeLabel(r.EndsWith("topic 0.", StringComparison.Ordinal) ? 0 : 1, []))], "judge-1"));
+        }
+
+        public Task<MissedTopicsAnswer> FindMissedAsync(JudgeRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new MissedTopicsAnswer([new("Soundtrack", "Players mention the music often.", [1, 2, 3])], "judge-1"));
+        }
+    }
+}

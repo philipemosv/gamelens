@@ -13,10 +13,6 @@ namespace GameLens.Bedrock;
 /// retries throttling and transient errors itself; callers only bound concurrency.
 /// </summary>
 /// <param name="runtime">Created on first use, so a dry run needs no AWS credentials.</param>
-/// <param name="throttlePauses">
-/// Extra pauses after the SDK's own retries give up on throttling. Account quotas are per minute
-/// and can be far below the documented ones, so a long pause beats failing the whole run.
-/// </param>
 public sealed class TitanEmbeddingClient(
     Lazy<IAmazonBedrockRuntime> runtime,
     int dimensions = 512,
@@ -24,28 +20,25 @@ public sealed class TitanEmbeddingClient(
 {
     public const string ModelId = "amazon.titan-embed-text-v2:0";
 
-    private static readonly TimeSpan[] DefaultPauses = [TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(120)];
-
-    private readonly IReadOnlyList<TimeSpan> _pauses = throttlePauses ?? DefaultPauses;
+    private readonly IReadOnlyList<TimeSpan> _pauses = throttlePauses ?? BedrockCalls.DefaultThrottlePauses;
 
     public string ModelKey => $"{ModelId}/{dimensions}/normalized";
 
-    public async Task<Embedding> EmbedAsync(string text, CancellationToken cancellationToken)
+    public int MaxBatchSize => 1;
+
+    public async Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
     {
-        for (var pause = 0; ; pause++)
+        var vectors = new List<float[]>(texts.Count);
+        foreach (var text in texts)
         {
-            try
-            {
-                return await InvokeAsync(text, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ThrottlingException) when (pause < _pauses.Count)
-            {
-                await Task.Delay(_pauses[pause], cancellationToken).ConfigureAwait(false);
-            }
+            vectors.Add(await BedrockCalls.WithThrottlePausesAsync(() => InvokeAsync(text, cancellationToken), _pauses, cancellationToken)
+                .ConfigureAwait(false));
         }
+
+        return vectors;
     }
 
-    private async Task<Embedding> InvokeAsync(string text, CancellationToken cancellationToken)
+    private async Task<float[]> InvokeAsync(string text, CancellationToken cancellationToken)
     {
         using var body = new MemoryStream(BuildRequestBody(text, dimensions));
         var response = await runtime.Value.InvokeModelAsync(new InvokeModelRequest
@@ -63,7 +56,7 @@ public sealed class TitanEmbeddingClient(
     internal static byte[] BuildRequestBody(string text, int dimensions) =>
         JsonSerializer.SerializeToUtf8Bytes(new TitanRequest(text, dimensions, Normalize: true), TitanJson.Default.TitanRequest);
 
-    internal static Embedding ParseResponse(Stream stream, int dimensions)
+    internal static float[] ParseResponse(Stream stream, int dimensions)
     {
         var response = JsonSerializer.Deserialize(stream, TitanJson.Default.TitanResponse)
             ?? throw new InvalidDataException("Empty Titan response.");
@@ -72,7 +65,7 @@ public sealed class TitanEmbeddingClient(
             throw new InvalidDataException($"Titan returned {response.Embedding?.Length ?? 0} dimensions, expected {dimensions}.");
         }
 
-        return new Embedding(vector, response.InputTextTokenCount);
+        return vector;
     }
 }
 

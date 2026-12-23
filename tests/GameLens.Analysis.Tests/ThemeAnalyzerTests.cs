@@ -41,7 +41,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     {
         var cache = new AnalysisCache(_dir);
         var analyzer = Analyzer();
-        return await analyzer.RunAsync("Sekiro", analyzer.Plan(Sample(), cache), cache, TestContext.Current.CancellationToken);
+        return (await analyzer.RunAsync("Sekiro", analyzer.Plan(Sample(), cache), cache, TestContext.Current.CancellationToken)).Result;
     }
 
     [Fact]
@@ -185,6 +185,19 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_AssignsEachReviewToItsPublishedThemeOrNull()
+    {
+        var cache = new AnalysisCache(_dir);
+        var analyzer = Analyzer();
+        var sample = Sample();
+
+        var outcome = await analyzer.RunAsync("Sekiro", analyzer.Plan(sample, cache), cache, TestContext.Current.CancellationToken);
+
+        Assert.Equal(200, outcome.Assignments.Count);
+        Assert.All(sample.Negative, r => Assert.Equal(TopicOf(r.Text) == 0 ? null : $"topic-{TopicOf(r.Text)}", outcome.Assignments[r.Id]));
+    }
+
+    [Fact]
     public async Task Run_NoSpecificCluster_Fails()
     {
         _writer.AllGeneric = true;
@@ -207,7 +220,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     [GeneratedRegex(@"topic[- ](\d+)", RegexOptions.IgnoreCase)]
     private static partial Regex TopicPattern();
 
-    /// <summary>One direction per topic plus a little per-text noise.</summary>
+    /// <summary>One direction per topic plus a little per-text noise. Batches of 7, to exercise chunking.</summary>
     private sealed class FakeEmbeddings : IEmbeddingClient
     {
         private int _calls;
@@ -216,13 +229,20 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
 
         public string ModelKey => "fake/8";
 
-        public Task<Embedding> EmbedAsync(string text, CancellationToken cancellationToken)
+        public int MaxBatchSize => 7;
+
+        public Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
         {
-            Interlocked.Increment(ref _calls);
-            var vector = new float[8];
-            vector[TopicOf(text)] = 1f;
-            vector[(text.Length + TopicOf(text)) % 8] += 0.01f * (text.Length % 5);
-            return Task.FromResult(new Embedding(vector, text.Length / 4));
+            Assert.InRange(texts.Count, 1, MaxBatchSize);
+            Interlocked.Add(ref _calls, texts.Count);
+            IReadOnlyList<float[]> vectors = [.. texts.Select(text =>
+            {
+                var vector = new float[8];
+                vector[TopicOf(text)] = 1f;
+                vector[(text.Length + TopicOf(text)) % 8] += 0.01f * (text.Length % 5);
+                return vector;
+            })];
+            return Task.FromResult(vectors);
         }
     }
 

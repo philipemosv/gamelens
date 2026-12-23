@@ -205,6 +205,25 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - Dependabot PR #5 (TypeScript 6.0 → 7.1) failed `npm ci`: `@angular/build` 22.3 requires `typescript >=6.0 <6.1`. Closed.
 - Angular dictates the TypeScript range, and Angular majors need `ng update` code migrations. Dependabot now ignores TypeScript major and minor updates and Angular majors; they move together with `ng update` when Angular supports the new TypeScript. Patch updates still come.
 
+### D-033: Embeddings move to Cohere Embed v4 (96 texts per call); Titan stays as an option
+- **Why:** Titan V2 takes one text per call, and this Free plan account was throttled below 120 calls/min, so a game's 2,524 reviews took ~45 min. Cohere Embed v4 on Bedrock takes up to 96 texts per call: ~27 calls, the whole Sekiro run (embeddings plus 22 DeepSeek calls) took 2.5 min.
+- **Price:** US$ 0.10-0.12 per 1M input tokens (public AWS price list, us-east-1), about US$ 0.03-0.04 per game; Titan was 0.02. The response has no token count, so cost is estimated from length.
+- `IEmbeddingClient` is batch-only (`MaxBatchSize`, a list of texts in, one unit vector per text out). Vectors are normalized in the client (the docs do not promise it). `input_type: clustering`, 512 dimensions, `truncate: RIGHT`, all in the cache key. Both documented response shapes are parsed.
+- **Access:** Cohere is sold through AWS Marketplace. The first call had to come from the owner's admin identity (AWS CloudShell; the Bedrock workbench does not support Embed v4); the IAM user only got `bedrock:InvokeModel` on the model ARN, no Marketplace permission. Billed through Marketplace, not Bedrock: check the bill after the first runs, and a public service needs the Paid plan.
+- **Lifecycle:** checked 2026-12-23: model card says Active. `Embeddings:Provider = Titan` switches back.
+- Switching model re-embedded and re-named everything; the Sekiro themes changed (D-030 numbers are from the Titan run).
+
+### D-034: Target scope is any Steam game, on demand
+- Owner's goal: reports for any Steam game, not only the six. Recorded in PROJECT.md (§5 and stages 5-7): analysis queued when someone opens a game without a report, sample-only collection, report cache per game, daily spend and abuse caps. Nothing built in stage 3.
+
+### D-035: Theme evaluation is automatic, with an LLM judge
+- **Why not human labels:** the owner chose not to label reviews by hand.
+- **Method:** the Analyzer records which published theme each analysed review got (`assignments.json`, with the SHA-256 of its `themes.json`; the evaluation refuses a mismatch). `--evaluate` draws a seeded sample of 60 reviews per polarity; the judge (DeepSeek with thinking enabled, a stronger mode than naming) sees each theme's title and summary, never shares or the pipeline's label, and names each review's main theme or none, plus other themes it mentions. One more call per polarity lists up to 3 frequent topics no theme covers (text checked like a theme, D-027).
+- **Metrics per polarity:** agreement, lenient agreement, Cohen's kappa (raw agreement is inflated when one label dominates), per-theme precision and recall, confusion matrix. About ±12 points with n=60. Report in `docs/eval/{appId}.md`: numbers and titles only, never review text.
+- **Cost:** 8 calls, cached; cap `Evaluation:MaxCallsPerRun`; dry-run estimate (worst case US$ 0.29, every call retried with 8k thinking tokens).
+- **Limitation:** an LLM judging (same vendor as the theme names, though cluster membership comes from Cohere and k-means). Amazon Nova as a judge from another vendor is an option.
+- **First result (Sekiro, Cohere run):** agreement 38% / 45%, kappa 0.19 for both polarities (slight). The judge says about 40% of reviews are mainly about none of the published themes, while the pipeline put every review in a theme: published shares are roughly double. Combat and difficulty overlap. Missed topics: camera and lock-on, death penalty, stealth (complaints); boss design, atmosphere, prosthetic tools (praise).
+
 ### AI mistakes and fixes (stage 3)
 - **Assumed the documented Titan quota (6,000 requests/min) applied to this account.** It was throttled twice; pacing and long pauses were added (D-029).
 - **Recommended IAM Identity Center before checking the account plan.** On a Free plan account it needs an irreversible upgrade; switched to a least-privilege IAM user after reading the docs (D-028).

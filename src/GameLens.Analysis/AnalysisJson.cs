@@ -10,9 +10,18 @@ namespace GameLens.Analysis;
 [JsonSerializable(typeof(CachedEmbedding))]
 [JsonSerializable(typeof(ThemeDraft))]
 [JsonSerializable(typeof(ThemeGrouping))]
+[JsonSerializable(typeof(JudgeAnswer))]
+[JsonSerializable(typeof(MissedTopicsAnswer))]
+[JsonSerializable(typeof(AssignmentsFile))]
 [JsonSerializable(typeof(AnalysisResult))]
 [JsonSerializable(typeof(Review))]
 internal sealed partial class AnalysisJsonContext : JsonSerializerContext;
+
+/// <summary>Type info for reading themes.json outside this assembly.</summary>
+public static class AnalysisJsonPublic
+{
+    public static System.Text.Json.Serialization.Metadata.JsonTypeInfo<AnalysisResult> AnalysisResult => AnalysisJson.Context.AnalysisResult;
+}
 
 public static class AnalysisJson
 {
@@ -29,6 +38,21 @@ public static class AnalysisJson
         NewLine = "\n",
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     });
+
+    public static byte[] Serialize(AssignmentsFile file) => [.. JsonSerializer.SerializeToUtf8Bytes(file, Indented.AssignmentsFile), (byte)'\n'];
+
+    public static AssignmentsFile? ReadAssignments(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        using var stream = File.OpenRead(path);
+        return JsonSerializer.Deserialize(stream, Context.AssignmentsFile);
+    }
+
+    public static string Sha256(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
 
     public static byte[] Serialize(AnalysisResult result) => [.. JsonSerializer.SerializeToUtf8Bytes(result, Indented.AnalysisResult), (byte)'\n'];
 

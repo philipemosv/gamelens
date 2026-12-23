@@ -24,8 +24,9 @@ public sealed class AnalyzerOptions
     public int EmbeddingConcurrency { get; set; } = 2;
 
     /// <summary>
-    /// Pace of embedding calls. The documented Titan quota is 6,000/min, but new and Free plan
-    /// accounts get far less (the first real run was throttled after ~67 calls in 10 s).
+    /// Pace of embedding calls (one call = one batch). Documented quotas did not hold on this Free
+    /// plan account (Titan was throttled after ~67 calls in 10 s), so stay slow: with Cohere's 96
+    /// texts per call, 1 call/s still embeds a whole sample in under a minute.
     /// </summary>
     public double EmbeddingRequestsPerSecond { get; set; } = 1;
 
@@ -46,8 +47,11 @@ public sealed class AnalyzerOptions
     /// </summary>
     public int MaxThemeCallsPerRun { get; set; } = 30;
 
-    /// <summary>US$ per 1M tokens, for the estimate only (Titan V2, us-east-1, on-demand).</summary>
-    public decimal EmbeddingPricePerMillionTokens { get; set; } = 0.02m;
+    /// <summary>
+    /// US$ per 1M tokens, for the estimate only. Default: Cohere Embed v4, the higher of the two
+    /// prices in the public AWS price list for us-east-1 (0.10 / 0.12). Titan V2 is 0.02.
+    /// </summary>
+    public decimal EmbeddingPricePerMillionTokens { get; set; } = 0.12m;
 
     /// <summary>Worst case (peak) prices of the theme model, for the estimate only.</summary>
     public decimal ThemeInputPricePerMillionTokens { get; set; } = 0.30m;
@@ -64,6 +68,9 @@ public sealed record AnalysisPlan(
     long EmbeddingTokens,
     int MaxThemeCalls,
     decimal EstimatedUsd);
+
+/// <param name="Assignments">Review id → id of the published theme its cluster belongs to, or null (generic or unpublished). Used by the evaluation.</param>
+public sealed record AnalysisOutcome(AnalysisResult Result, IReadOnlyDictionary<string, string?> Assignments);
 
 public sealed class CostLimitExceededException(string message) : Exception(message);
 
@@ -108,7 +115,7 @@ public sealed partial class ThemeAnalyzer(
         return new AnalysisPlan(sample, missing.Count, tokens, themeCalls, decimal.Round(usd, 4));
     }
 
-    public async Task<AnalysisResult> RunAsync(string gameName, AnalysisPlan plan, AnalysisCache cache, CancellationToken cancellationToken)
+    public async Task<AnalysisOutcome> RunAsync(string gameName, AnalysisPlan plan, AnalysisCache cache, CancellationToken cancellationToken)
     {
         // Guards first: nothing is called if the run would go over budget.
         if (plan.EmbeddingTokens > options.MaxEmbeddingTokensPerRun)
@@ -122,9 +129,10 @@ public sealed partial class ThemeAnalyzer(
         var budget = new CallBudget(options.MaxThemeCallsPerRun);
         var themeCalls = 0;
         var models = new SortedSet<string>(StringComparer.Ordinal);
+        var assignments = new Dictionary<string, string?>(StringComparer.Ordinal);
         async Task<List<AnalysedTheme>> ThemesFor(Polarity polarity, IReadOnlyList<SampledReview> reviews)
         {
-            var (themes, calls) = await FindThemesAsync(gameName, polarity, reviews, cache, models, budget, cancellationToken).ConfigureAwait(false);
+            var (themes, calls) = await FindThemesAsync(gameName, polarity, reviews, cache, models, budget, assignments, cancellationToken).ConfigureAwait(false);
             themeCalls += calls;
             return themes;
         }
@@ -133,7 +141,7 @@ public sealed partial class ThemeAnalyzer(
         var praise = await ThemesFor(Polarity.Positive, plan.Sample.Positive).ConfigureAwait(false);
         LogDone(complaints.Count, praise.Count, themeCalls);
 
-        return new AnalysisResult(
+        return new AnalysisOutcome(new AnalysisResult(
             plan.Sample.From,
             plan.Sample.To,
             plan.Sample.Positive.Count + plan.Sample.Negative.Count,
@@ -142,7 +150,7 @@ public sealed partial class ThemeAnalyzer(
             embeddings.ModelKey,
             string.Join(",", models),
             complaints,
-            praise);
+            praise), assignments);
     }
 
     private async Task EmbedMissingAsync(ReviewSample sample, AnalysisCache cache, CancellationToken cancellationToken)
@@ -163,21 +171,32 @@ public sealed partial class ThemeAnalyzer(
                 AutoReplenishment = true,
             });
             var parallel = new ParallelOptions { MaxDegreeOfParallelism = options.EmbeddingConcurrency, CancellationToken = cancellationToken };
-            await Parallel.ForEachAsync(missing, parallel, async (review, ct) =>
+            var batches = missing.Chunk(Math.Max(1, embeddings.MaxBatchSize));
+            await Parallel.ForEachAsync(batches, parallel, async (batch, ct) =>
             {
                 using var lease = await limiter.AcquireAsync(1, ct).ConfigureAwait(false);
-                var embedding = await embeddings.EmbedAsync(review.Text, ct).ConfigureAwait(false);
-                cache.AddEmbedding(EmbeddingKey(review), embedding.Vector);
-                var count = Interlocked.Increment(ref done);
-                if (count % 100 == 0)
+                var vectors = await embeddings.EmbedAsync([.. batch.Select(r => r.Text)], ct).ConfigureAwait(false);
+                if (vectors.Count != batch.Length)
                 {
-                    // A kill or power cut loses at most the last 100 paid vectors.
+                    throw new InvalidDataException($"Embedding client returned {vectors.Count} vectors for {batch.Length} texts.");
+                }
+
+                for (var i = 0; i < batch.Length; i++)
+                {
+                    cache.AddEmbedding(EmbeddingKey(batch[i]), vectors[i]);
+                }
+
+                var after = Interlocked.Add(ref done, batch.Length);
+                var before = after - batch.Length;
+                if (after / 100 != before / 100)
+                {
+                    // A kill or power cut loses at most about 100 paid vectors.
                     await cache.FlushEmbeddingsAsync(ct).ConfigureAwait(false);
                 }
 
-                if (count % 250 == 0)
+                if (after / 250 != before / 250)
                 {
-                    LogEmbeddingProgress(count, missing.Count);
+                    LogEmbeddingProgress(after, missing.Count);
                 }
             }).ConfigureAwait(false);
         }
@@ -195,6 +214,7 @@ public sealed partial class ThemeAnalyzer(
         AnalysisCache cache,
         SortedSet<string> models,
         CallBudget budget,
+        Dictionary<string, string?> assignments,
         CancellationToken cancellationToken)
     {
         var vectors = reviews.Select(r => cache.TryGetEmbedding(EmbeddingKey(r), out var v)
@@ -212,6 +232,12 @@ public sealed partial class ThemeAnalyzer(
 
         // 1. Every cluster gets a name (cached per cluster).
         var candidates = new List<CandidateTheme>();
+        var candidateMembers = new List<List<int>>();
+        foreach (var review in reviews)
+        {
+            assignments[review.Id] = null;
+        }
+
         var calls = 0;
         foreach (var (index, members) in clusters)
         {
@@ -250,6 +276,7 @@ public sealed partial class ThemeAnalyzer(
             if (draft.Specific)
             {
                 candidates.Add(new CandidateTheme(draft.Title.Trim(), draft.Summary.Trim(), members.Count, representatives));
+                candidateMembers.Add(members);
             }
         }
 
@@ -298,6 +325,10 @@ public sealed partial class ThemeAnalyzer(
 
             var share = Math.Round((double)size / reviews.Count, 3, MidpointRounding.AwayFromZero);
             themes.Add(new AnalysedTheme(id, title, summary, share, size));
+            foreach (var member in group.Members.SelectMany(m => candidateMembers[m]))
+            {
+                assignments[reviews[member].Id] = id;
+            }
         }
 
         if (themes.Count == 0)
