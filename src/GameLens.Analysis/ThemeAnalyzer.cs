@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Threading.RateLimiting;
 
 using GameLens.Core.Analysis;
 
@@ -20,7 +21,13 @@ public sealed class AnalyzerOptions
 
     public int RepresentativeMaxChars { get; set; } = 600;
 
-    public int EmbeddingConcurrency { get; set; } = 4;
+    public int EmbeddingConcurrency { get; set; } = 2;
+
+    /// <summary>
+    /// Pace of embedding calls. The documented Titan quota is 6,000/min, but new and Free plan
+    /// accounts get far less (the first real run was throttled after ~67 calls in 10 s).
+    /// </summary>
+    public double EmbeddingRequestsPerSecond { get; set; } = 1;
 
     public int Seed { get; set; } = 20190322;
 
@@ -137,10 +144,20 @@ public sealed partial class ThemeAnalyzer(
         var done = 0;
         try
         {
-            // The AWS SDK retries throttling itself; this only bounds concurrency (no retry on top).
+            // The AWS SDK retries throttling itself (adaptive mode); this only sets the pace.
+            using var limiter = new TokenBucketRateLimiter(new TokenBucketRateLimiterOptions
+            {
+                TokenLimit = Math.Max(1, (int)Math.Ceiling(options.EmbeddingRequestsPerSecond)),
+                TokensPerPeriod = Math.Max(1, (int)Math.Ceiling(options.EmbeddingRequestsPerSecond)),
+                ReplenishmentPeriod = TimeSpan.FromSeconds(Math.Ceiling(options.EmbeddingRequestsPerSecond) / options.EmbeddingRequestsPerSecond),
+                QueueLimit = int.MaxValue,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                AutoReplenishment = true,
+            });
             var parallel = new ParallelOptions { MaxDegreeOfParallelism = options.EmbeddingConcurrency, CancellationToken = cancellationToken };
             await Parallel.ForEachAsync(missing, parallel, async (review, ct) =>
             {
+                using var lease = await limiter.AcquireAsync(1, ct).ConfigureAwait(false);
                 var embedding = await embeddings.EmbedAsync(review.Text, ct).ConfigureAwait(false);
                 cache.AddEmbedding(EmbeddingKey(review), embedding.Vector);
                 if (Interlocked.Increment(ref done) % 250 == 0)

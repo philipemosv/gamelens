@@ -60,7 +60,13 @@ builder.Services.AddSingleton<IEmbeddingClient>(_ =>
             AWSConfigs.AWSProfileName = profile;
         }
 
-        return new AmazonBedrockRuntimeClient(RegionEndpoint.GetBySystemName(region));
+        // Adaptive retry slows the client down by itself after throttling responses.
+        return new AmazonBedrockRuntimeClient(new AmazonBedrockRuntimeConfig
+        {
+            RegionEndpoint = RegionEndpoint.GetBySystemName(region),
+            RetryMode = Amazon.Runtime.RequestRetryMode.Adaptive,
+            MaxErrorRetry = 8,
+        });
     }));
 });
 builder.Services.AddSingleton<ThemeAnalyzer>();

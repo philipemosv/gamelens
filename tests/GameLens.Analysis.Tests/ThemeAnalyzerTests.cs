@@ -12,7 +12,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "gamelens-analyzer-" + Guid.NewGuid().ToString("N"));
     private readonly FakeEmbeddings _embeddings = new();
     private readonly FakeWriter _writer = new();
-    private readonly AnalyzerOptions _options = new() { Clusters = 4, ThemesPerPolarity = 3, Seed = 5 };
+    private readonly AnalyzerOptions _options = new() { Clusters = 4, ThemesPerPolarity = 3, Seed = 5, EmbeddingRequestsPerSecond = 10_000, EmbeddingConcurrency = 4 };
 
     public void Dispose()
     {

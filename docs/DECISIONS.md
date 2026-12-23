@@ -139,6 +139,58 @@ Important:
 
 Minor: a tap on the chart selects the month under the finger (`pointerdown`); year labels thin out on narrow screens; the partial month no longer sets the % axis (its marker is clamped); Enter with nothing highlighted does nothing; clicking the search field reopens the list; a live region announces the number of matches; page titles reset per state; tests for the index cache, out-of-order report loads (checked by breaking the guard and watching the test fail) and the search page; Prettier check in CI.
 
+## 2026-12-23 · Stage 3
+
+### D-023: Theme writer is DeepSeek, behind `IThemeWriter`; embeddings stay on Bedrock
+- **Change to the brief:** the LLM that names themes is the DeepSeek API (`deepseek-flash`), not Claude Haiku on Bedrock. Embeddings stay on Bedrock (Titan Text Embeddings V2), so IAM, Bedrock and budgets are still exercised.
+- **Honest reason:** the owner already has prepaid DeepSeek credit, and the provider is swappable. Not cost: per run both are cents (DeepSeek Flash ~$0.05; Claude Haiku would be in the same range).
+- DeepSeek has no embeddings API, so it cannot replace Titan.
+- **Data leaves AWS:** DeepSeek's privacy policy says data is processed in the PRC and may be used for training (opt-out available). Accepted by the owner: only public review text is sent, never author ids.
+- `deepseek-flash` is a moving alias; the model id each response reports is stored in `themes.json`.
+- Bedrock implementation of `IThemeWriter` (Claude via Converse, or DeepSeek on Bedrock): a follow-up option, not built.
+
+### D-024: Pipeline: adaptive window, sample, k-means, specific clusters only
+- **Filter:** at least 80 characters, at least 50% letters (drops ASCII art), whitespace collapsed, capped at 2,000 characters, duplicates removed by a normalized-text key.
+- **Adaptive window:** starts at the last 12 months and grows backwards until each polarity has at least 500 eligible reviews. Sekiro: 12 months had only 298 negative reviews; the window became 19 months (524). The actual dates go to `analysis.from/to`. Not enough in the whole history → the run fails instead of publishing weak themes.
+- **Sample:** seeded uniform, up to 2,000 per polarity (no month stratification: uniform sampling is already proportional).
+- **Clustering:** k-means++ with a fixed seed, 5 restarts, lowest inertia; k = 10 per polarity, fixed (no automatic k selection). Titan vectors are 512-d and normalized, so Euclidean distance ranks like cosine.
+- **Naming:** largest clusters first; the 15 reviews closest to the centre (≤600 chars each) go to the theme writer, which also answers `specific: true/false`. Generic clusters ("great game", memes) are dropped; the first 3 specific clusters per polarity are published.
+
+### D-025: Share means "main topic of", and generic reviews stay in the denominator
+- Amends D-018. k-means gives each review one cluster, so `share` = reviews whose **main** topic is the theme ÷ analysed reviews of that polarity. Reviews that mention several topics count once.
+- Generic clusters stay in the denominator, so shares sum to less than 1 and are never inflated.
+- The UI shows "Main topic of about 1 in 4 analysed negative reviews (24%)" (approved by the owner). No schema bump: field and type unchanged.
+
+### D-026: Caches keyed by content, cost caps checked before any call
+- Embedding cache key = SHA-256 of model id, dimensions, normalization and the exact cleaned text; theme cache key = prompt version, writer settings, game, polarity and the representative texts. An edited review or a changed setting is recomputed; re-runs with the same input cost nothing. Embeddings are flushed even when a run fails, so nothing paid for is lost.
+- `--dry-run` prints window, sample, tokens and a worst-case US$ estimate without any call. Hard caps (`MaxEmbeddingTokensPerRun`, `MaxThemeCallsPerRun`) abort before the first call. DeepSeek thinking mode is disabled (on by default and billed); `max_tokens` 500.
+- `themes.json` is written only when the whole run succeeds; the Publisher reads it and never calls a network.
+
+### D-027: LLM output is untrusted
+- Reviews are sent as a JSON array between `<reviews>` tags; the system prompt says they are data, not instructions.
+- Every answer is validated: title ≤60 and summary ≤200 characters, no links, no markup or line breaks, and no run of 8+ words copied from a review (the Steam terms on excerpts are still unchecked). Invalid, blank or truncated answers are retried (max 3); 401/402 fail at once.
+- Text is rendered by interpolation only (D-019). The Git diff of the published report is the human review before anything goes live.
+
+### D-028: AWS access through a least-privilege IAM user, not Identity Center (for now)
+- The plan was IAM Identity Center. The owner's account is on the **Free plan** of the new AWS account experience, where Identity Center and Organizations require upgrading to the Paid plan and activating "advanced features", which is **irreversible** and removes the spend limit.
+- Decision: stay on the Free plan, which cannot charge beyond its credits, and use an IAM user `gamelens-analyzer` whose only permission is `bedrock:InvokeModel` on the Titan V2 model ARN. Verified: Titan works; `s3:ListAllMyBuckets` is denied.
+- Cost of the choice: a long-lived access key in `~/.aws/credentials` (outside the repo). Delete it at the end of the stage; revisit at stage 4, where GitHub Actions will use OIDC (no keys).
+- The DeepSeek key lives in `dotnet user-secrets`, entered with `read -s` so it never reaches shell history.
+
+### D-029: Embedding calls are paced
+- The first real run was throttled ("Too many requests") after ~67 calls in 10 s at concurrency 4. The documented quota is 6,000/min; new and Free plan accounts get much less.
+- Second run at 2 calls/s with adaptive retries: 983 more embeddings in ~8 minutes, then throttled again; a single call 20 s later worked, so the account quota is per minute and below 120 requests/min (the IAM user cannot read Service Quotas; the owner can check it in the console).
+- Now: token bucket at **1 call/s**, concurrency 2, SDK adaptive retry mode (up to 8 retries), and when the SDK still gives up on throttling, the Titan client pauses 30 s, 60 s, then 120 s before failing. The architect review had called a token bucket unnecessary; reality said otherwise. Every paid embedding was kept by the cache across the failed runs.
+
+### AI mistakes and fixes (stage 3)
+- **Assumed the documented Titan quota (6,000 requests/min) applied to this account.** It was throttled twice; pacing and long pauses were added (D-029).
+- **Recommended IAM Identity Center before checking the account plan.** On a Free plan account it needs an irreversible upgrade; switched to a least-privilege IAM user after reading the docs (D-028).
+- **Invented a `JsonSourceGenerationOptions(Encoder = ...)` property** that does not exist; caught before compiling and removed.
+- **Lowered the default embedding rate without updating test options**, so the analyzer tests took minutes; tests now set their own rate.
+- **Wrote the AWS client fake as a sealed `DispatchProxy`**, which .NET rejects; rewrote it as a plain proxy with separate state.
+- **Read the user-secrets file with plain UTF-8**; .NET writes it with a BOM. Only my check script was affected.
+- **Told the owner he was on the AWS console** when the screenshot showed the AWS Builder ID profile page, which is not an AWS account; corrected after the next screenshot.
+
 ### AI mistakes and fixes (stage 2)
 - **Ran `cat > file` with no input**: the shell waited for stdin and the session hung. Stopped the task; checked that the edits before it were applied.
 - **First chart idea put volume bars and % positive on the same plot with two y axes.** Changed to two stacked charts before writing code (D-020).

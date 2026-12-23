@@ -40,4 +40,66 @@ public class TitanEmbeddingClientTests
 
         Assert.NotEqual(new TitanEmbeddingClient(lazy, 256).ModelKey, new TitanEmbeddingClient(lazy, 512).ModelKey);
     }
+
+    [Fact]
+    public async Task Embed_ThrottledAfterSdkRetries_PausesAndContinues()
+    {
+        var script = new ThrottleScript(Throttles: 2);
+        var client = new TitanEmbeddingClient(new(() => BedrockFake.Create(script)), 2, [TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero]);
+
+        var embedding = await client.EmbedAsync("text", TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, script.Calls);
+        Assert.Equal(2, embedding.Vector.Length);
+    }
+
+    [Fact]
+    public async Task Embed_StillThrottledAfterEveryPause_Fails()
+    {
+        var script = new ThrottleScript(Throttles: 10);
+        var client = new TitanEmbeddingClient(new(() => BedrockFake.Create(script)), 2, [TimeSpan.Zero]);
+
+        await Assert.ThrowsAsync<Amazon.BedrockRuntime.Model.ThrottlingException>(() => client.EmbedAsync("text", TestContext.Current.CancellationToken));
+        Assert.Equal(2, script.Calls);
+    }
+}
+
+/// <summary>How many calls are throttled before one succeeds.</summary>
+internal sealed record ThrottleScript(int Throttles)
+{
+    public int Calls { get; set; }
+}
+
+/// <summary>Stands in for the AWS client: only InvokeModelAsync is implemented, every other member throws.</summary>
+public class BedrockFake : System.Reflection.DispatchProxy
+{
+    private ThrottleScript? _script;
+
+    internal static Amazon.BedrockRuntime.IAmazonBedrockRuntime Create(ThrottleScript script)
+    {
+        var proxy = Create<Amazon.BedrockRuntime.IAmazonBedrockRuntime, BedrockFake>();
+        ((BedrockFake)(object)proxy)._script = script;
+        return proxy;
+    }
+
+    protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod?.Name != nameof(Amazon.BedrockRuntime.IAmazonBedrockRuntime.InvokeModelAsync))
+        {
+            throw new NotSupportedException(targetMethod?.Name);
+        }
+
+        var script = _script!;
+        script.Calls++;
+        if (script.Calls <= script.Throttles)
+        {
+            return Task.FromException<Amazon.BedrockRuntime.Model.InvokeModelResponse>(
+                new Amazon.BedrockRuntime.Model.ThrottlingException("Too many requests"));
+        }
+
+        return Task.FromResult(new Amazon.BedrockRuntime.Model.InvokeModelResponse
+        {
+            Body = new MemoryStream(Encoding.UTF8.GetBytes("""{"embedding":[0.6,0.8],"inputTextTokenCount":1}""")),
+        });
+    }
 }

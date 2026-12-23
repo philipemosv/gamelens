@@ -13,13 +13,39 @@ namespace GameLens.Bedrock;
 /// retries throttling and transient errors itself; callers only bound concurrency.
 /// </summary>
 /// <param name="runtime">Created on first use, so a dry run needs no AWS credentials.</param>
-public sealed class TitanEmbeddingClient(Lazy<IAmazonBedrockRuntime> runtime, int dimensions = 512) : IEmbeddingClient
+/// <param name="throttlePauses">
+/// Extra pauses after the SDK's own retries give up on throttling. Account quotas are per minute
+/// and can be far below the documented ones, so a long pause beats failing the whole run.
+/// </param>
+public sealed class TitanEmbeddingClient(
+    Lazy<IAmazonBedrockRuntime> runtime,
+    int dimensions = 512,
+    IReadOnlyList<TimeSpan>? throttlePauses = null) : IEmbeddingClient
 {
     public const string ModelId = "amazon.titan-embed-text-v2:0";
+
+    private static readonly TimeSpan[] DefaultPauses = [TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(120)];
+
+    private readonly IReadOnlyList<TimeSpan> _pauses = throttlePauses ?? DefaultPauses;
 
     public string ModelKey => $"{ModelId}/{dimensions}/normalized";
 
     public async Task<Embedding> EmbedAsync(string text, CancellationToken cancellationToken)
+    {
+        for (var pause = 0; ; pause++)
+        {
+            try
+            {
+                return await InvokeAsync(text, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ThrottlingException) when (pause < _pauses.Count)
+            {
+                await Task.Delay(_pauses[pause], cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<Embedding> InvokeAsync(string text, CancellationToken cancellationToken)
     {
         using var body = new MemoryStream(BuildRequestBody(text, dimensions));
         var response = await runtime.Value.InvokeModelAsync(new InvokeModelRequest
