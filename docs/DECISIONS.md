@@ -201,6 +201,10 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - From the Claude PR review: corrupt cached theme or grouping files are a cache miss; Analyzer reports data and I/O errors without a stack trace; truncation never splits an emoji; the call budget is per run, not analyzer state. **Not adopted:** hashing the prompt text into the cache key. It would re-pay every cached call now and tie the key to whitespace edits; instead, the rule is to bump `theme-v1` / `consolidate-v1` whenever a prompt changes.
 - Startup validation of Analyzer and DeepSeek options; unused SSO packages removed (D-028 uses an IAM user); a theme `id` is documented as not stable across runs.
 
+### D-032: TypeScript and Angular majors are updated by hand, not by Dependabot
+- Dependabot PR #5 (TypeScript 6.0 → 7.1) failed `npm ci`: `@angular/build` 22.3 requires `typescript >=6.0 <6.1`. Closed.
+- Angular dictates the TypeScript range, and Angular majors need `ng update` code migrations. Dependabot now ignores TypeScript major and minor updates and Angular majors; they move together with `ng update` when Angular supports the new TypeScript. Patch updates still come.
+
 ### AI mistakes and fixes (stage 3)
 - **Assumed the documented Titan quota (6,000 requests/min) applied to this account.** It was throttled twice; pacing and long pauses were added (D-029).
 - **Recommended IAM Identity Center before checking the account plan.** On a Free plan account it needs an irreversible upgrade; switched to a least-privilege IAM user after reading the docs (D-028).

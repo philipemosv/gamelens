@@ -19,3 +19,12 @@ updates:
         patterns: ["@angular/*", "@angular-devkit/*"]
       testing:
         patterns: ["vitest", "@vitest/*", "jsdom"]
+    # Angular dictates the TypeScript range (peer dependency, e.g. >=6.0 <6.1 for Angular 22.3), and
+    # Angular majors need `ng update` (code migrations). These move together, by hand, with `ng update`.
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "@angular/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@angular-devkit/*"
+        update-types: ["version-update:semver-major"]
