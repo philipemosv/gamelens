@@ -54,7 +54,7 @@ describe('ReportPage', () => {
       'Level design',
       'Art direction',
     ]);
-    expect(el.textContent).toContain('Main topic of about 1 in 2 analysed negative reviews (42%)');
+    expect(el.textContent).toContain('Main topic of about 2 in 5 analysed negative reviews (42%)');
   });
 
   it('renders theme text as text, never as HTML', async () => {

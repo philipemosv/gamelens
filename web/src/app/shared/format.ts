@@ -41,9 +41,30 @@ export function formatDate(isoDate: string): string {
 /**
  * Theme share as people read it: 0.24 → "Main topic of about 1 in 4 analysed negative reviews (24%)".
  * "Main topic" because each review counts for one theme only (its cluster), not every theme it mentions.
+ * Large shares use the nearest simple fraction (0.76 → "3 in 4"), because "1 in N" rounds them to
+ * "1 in 1", which reads as "all of them".
  */
 export function formatShare(share: number, polarity: string): string {
   const percent = Math.round(share * 100);
-  const oneIn = Math.max(1, Math.round(1 / Math.max(share, 0.001)));
-  return `Main topic of about 1 in ${oneIn} analysed ${polarity} reviews (${percent}%)`;
+  return `Main topic of ${approximately(share)} analysed ${polarity} reviews (${percent}%)`;
+}
+
+function approximately(share: number): string {
+  if (share >= 0.9) {
+    return 'nearly all';
+  }
+  if (share < 0.35) {
+    return `about 1 in ${Math.max(1, Math.round(1 / Math.max(share, 0.001)))}`;
+  }
+  // Nearest n/d with d ≤ 5; on a tie the smaller d wins, so the fraction is already reduced.
+  let best = { n: 1, d: 2, error: Infinity };
+  for (let d = 2; d <= 5; d++) {
+    for (let n = 1; n < d; n++) {
+      const error = Math.abs(n / d - share);
+      if (error < best.error - 1e-9) {
+        best = { n, d, error };
+      }
+    }
+  }
+  return `about ${best.n} in ${best.d}`;
 }

@@ -160,6 +160,7 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - Amends D-018. k-means gives each review one cluster, so `share` = reviews whose **main** topic is the theme ÷ analysed reviews of that polarity. Reviews that mention several topics count once.
 - Generic clusters stay in the denominator, so shares sum to less than 1 and are never inflated.
 - The UI shows "Main topic of about 1 in 4 analysed negative reviews (24%)" (approved by the owner). No schema bump: field and type unchanged.
+- Amended after the pre-PR review: "1 in N" rounds large shares to "1 in 1" (read as "all"). Now: below 35% "about 1 in N"; from 35% the nearest fraction with denominator up to 5 (76% → "about 3 in 4", 42% → "about 2 in 5"); from 90% "nearly all". The exact percentage is always shown. Chosen by the owner.
 
 ### D-026: Caches keyed by content, cost caps checked before any call
 - Embedding cache key = SHA-256 of model id, dimensions, normalization and the exact cleaned text; theme cache key = prompt version, writer settings, game, polarity and the representative texts. An edited review or a changed setting is recomputed; re-runs with the same input cost nothing. Embeddings are flushed even when a run fails, so nothing paid for is lost.
