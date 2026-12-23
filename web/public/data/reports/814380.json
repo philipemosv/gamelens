@@ -19,30 +19,36 @@
   },
   "complaints": [
     {
-      "id": "unfair-parry-based-difficulty",
-      "title": "Unfair parry-based difficulty",
-      "summary": "Players find the parry and posture system unforgiving and inconsistent, making bosses and enemies feel unfair and overly punishing.",
-      "share": 0.471
+      "id": "brutal-difficulty-and-frustration",
+      "title": "Brutal difficulty and frustration",
+      "summary": "Players find the punishing difficulty, long boss fights, and lack of easy options stressful and rage-inducing rather than fun.",
+      "share": 0.32
     },
     {
-      "id": "no-build-variety",
-      "title": "No build variety",
-      "summary": "Players complain that Sekiro locks them into one parry-focused playstyle with no weapon, armor, or build choices, unlike other FromSoftware games.",
-      "share": 0.33
+      "id": "parry-only-combat",
+      "title": "Parry-only combat",
+      "summary": "Combat forces precise parrying with tight timing and no build or weapon variety, making fights repetitive and overly punishing.",
+      "share": 0.257
     },
     {
-      "id": "pc-launch-and-controller-issues",
-      "title": "PC launch and controller issues",
-      "summary": "Players report the PC version crashes or fails to launch and does not recognize controllers, with no official fix.",
-      "share": 0.113
+      "id": "pc-launch-and-display-issues",
+      "title": "PC launch and display issues",
+      "summary": "Players report the PC version fails to launch or displays wrong, with stuck resolutions, zoomed views, HDR problems, and crashes requiring fixes.",
+      "share": 0.107
     }
   ],
   "praise": [
     {
-      "id": "rewarding-parry-based-combat-mastery",
-      "title": "Rewarding parry-based combat mastery",
-      "summary": "Players praise the challenging, timing-based parry and posture combat, saying mastering boss patterns makes victories feel earned and deeply satisfying.",
-      "share": 0.763
+      "id": "hard-but-rewarding-difficulty",
+      "title": "Hard but rewarding difficulty",
+      "summary": "Players praise the brutal difficulty and steep learning curve, saying practice and mastery of boss patterns make victory deeply rewarding.",
+      "share": 0.36
+    },
+    {
+      "id": "parry-based-combat-mastery",
+      "title": "Parry-based combat mastery",
+      "summary": "Players praise the deflect-and-posture combat system, where mastering parries and aggression makes fights feel skill-based and satisfying.",
+      "share": 0.283
     }
   ],
   "monthly": [
