@@ -56,7 +56,7 @@ export interface Theme {
   readonly id: string;
   readonly title: string;
   readonly summary: string;
-  /** 0..1 of the analysed reviews of this polarity. */
+  /** 0..1, estimated from an AI-labelled random sample of the analysed reviews of this polarity (D-036). */
   readonly share: number;
 }
 

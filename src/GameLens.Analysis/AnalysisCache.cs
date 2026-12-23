@@ -15,6 +15,7 @@ public sealed class AnalysisCache : IDisposable
     private readonly string _embeddingsPath;
     private readonly string _themesDirectory;
     private readonly string _groupingsDirectory;
+    private readonly string _evalDirectory;
     private readonly ConcurrentDictionary<string, float[]> _embeddings;
     private readonly ConcurrentDictionary<string, bool> _newEmbeddings = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _flush = new(1, 1);
@@ -24,6 +25,7 @@ public sealed class AnalysisCache : IDisposable
         _embeddingsPath = Path.Combine(analysisDirectory, "cache", "embeddings.jsonl");
         _themesDirectory = Path.Combine(analysisDirectory, "cache", "themes");
         _groupingsDirectory = Path.Combine(analysisDirectory, "cache", "groupings");
+        _evalDirectory = Path.Combine(analysisDirectory, "cache", "eval");
         _embeddings = new ConcurrentDictionary<string, float[]>(LoadEmbeddings(_embeddingsPath), StringComparer.Ordinal);
     }
 
@@ -101,6 +103,11 @@ public sealed class AnalysisCache : IDisposable
 
     public Task SaveGroupingAsync(string key, ThemeGrouping grouping, CancellationToken cancellationToken) =>
         WriteAsync(_groupingsDirectory, key, JsonSerializer.SerializeToUtf8Bytes(grouping, AnalysisJson.Context.ThemeGrouping), cancellationToken);
+
+    public T? GetEval<T>(string key, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) => Read(_evalDirectory, key, type);
+
+    public Task SaveEvalAsync<T>(string key, T answer, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type, CancellationToken cancellationToken) =>
+        WriteAsync(_evalDirectory, key, JsonSerializer.SerializeToUtf8Bytes(answer, type), cancellationToken);
 
     private static T? Read<T>(string directory, string key, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type)
     {

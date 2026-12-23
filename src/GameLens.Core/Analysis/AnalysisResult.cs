@@ -20,6 +20,6 @@ public sealed record AnalysisResult(
     IReadOnlyList<AnalysedTheme> Complaints,
     IReadOnlyList<AnalysedTheme> Praise);
 
-/// <param name="Share">0..1: reviews whose main topic is this theme ÷ analysed reviews of the polarity.</param>
-/// <param name="Reviews">How many sampled reviews fell in this theme's cluster.</param>
+/// <param name="Share">0..1: classified reviews whose main topic is this theme ÷ all classified reviews of the polarity (none included).</param>
+/// <param name="Reviews">How many classified reviews (at most 300 per polarity, not the whole sample) have this theme as main topic.</param>
 public sealed record AnalysedTheme(string Id, string Title, string Summary, double Share, int Reviews);

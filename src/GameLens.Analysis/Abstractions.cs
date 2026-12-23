@@ -1,15 +1,17 @@
 namespace GameLens.Analysis;
 
-/// <summary>Turns text into a vector. Implemented by Amazon Titan (GameLens.Bedrock).</summary>
+/// <summary>Turns texts into unit-length vectors. Implemented by Cohere Embed and Amazon Titan on Bedrock (GameLens.Bedrock).</summary>
 public interface IEmbeddingClient
 {
     /// <summary>Model, dimensions and settings: part of every cache key, so changing any of them re-embeds.</summary>
     string ModelKey { get; }
 
-    Task<Embedding> EmbedAsync(string text, CancellationToken cancellationToken);
-}
+    /// <summary>Most texts one call accepts (Cohere 96, Titan 1).</summary>
+    int MaxBatchSize { get; }
 
-public sealed record Embedding(float[] Vector, int InputTokens);
+    /// <summary>One vector per text, in the same order, each normalized to length 1 (k-means relies on it).</summary>
+    Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken);
+}
 
 /// <summary>
 /// Names clusters of reviews and groups names that describe the same complaint or praise.

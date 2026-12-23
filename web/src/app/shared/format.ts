@@ -39,14 +39,15 @@ export function formatDate(isoDate: string): string {
 }
 
 /**
- * Theme share as people read it: 0.24 → "Main topic of about 1 in 4 analysed negative reviews (24%)".
- * "Main topic" because each review counts for one theme only (its cluster), not every theme it mentions.
+ * Theme share as people read it: 0.24 → "Main topic of about 1 in 4 negative reviews (24%)".
+ * "Main topic" because each review counts for one theme only, not every theme it mentions.
+ * An estimate: an AI model labels a random sample of the analysed reviews (DECISIONS D-036).
  * Large shares use the nearest simple fraction (0.76 → "3 in 4"), because "1 in N" rounds them to
  * "1 in 1", which reads as "all of them".
  */
 export function formatShare(share: number, polarity: string): string {
   const percent = Math.round(share * 100);
-  return `Main topic of ${approximately(share)} analysed ${polarity} reviews (${percent}%)`;
+  return `Main topic of ${approximately(share)} ${polarity} reviews (${percent}%)`;
 }
 
 function approximately(share: number): string {

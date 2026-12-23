@@ -15,14 +15,11 @@ public class TitanEmbeddingClientTests
     }
 
     [Fact]
-    public void ParseResponse_ReadsTheVectorAndTokenCount()
+    public void ParseResponse_ReadsTheVector()
     {
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""{"embedding":[0.1,0.2],"inputTextTokenCount":7,"embeddingsByType":{"float":[0.1,0.2]}}"""));
 
-        var embedding = TitanEmbeddingClient.ParseResponse(stream, 2);
-
-        Assert.Equal([0.1f, 0.2f], embedding.Vector);
-        Assert.Equal(7, embedding.InputTokens);
+        Assert.Equal([0.1f, 0.2f], TitanEmbeddingClient.ParseResponse(stream, 2));
     }
 
     [Fact]
@@ -47,10 +44,10 @@ public class TitanEmbeddingClientTests
         var script = new ThrottleScript(Throttles: 2);
         var client = new TitanEmbeddingClient(new(() => BedrockFake.Create(script)), 2, [TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero]);
 
-        var embedding = await client.EmbedAsync("text", TestContext.Current.CancellationToken);
+        var vectors = await client.EmbedAsync(["text"], TestContext.Current.CancellationToken);
 
         Assert.Equal(3, script.Calls);
-        Assert.Equal(2, embedding.Vector.Length);
+        Assert.Equal(2, vectors[0].Length);
     }
 
     [Fact]
@@ -59,13 +56,13 @@ public class TitanEmbeddingClientTests
         var script = new ThrottleScript(Throttles: 10);
         var client = new TitanEmbeddingClient(new(() => BedrockFake.Create(script)), 2, [TimeSpan.Zero]);
 
-        await Assert.ThrowsAsync<Amazon.BedrockRuntime.Model.ThrottlingException>(() => client.EmbedAsync("text", TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<Amazon.BedrockRuntime.Model.ThrottlingException>(() => client.EmbedAsync(["text"], TestContext.Current.CancellationToken));
         Assert.Equal(2, script.Calls);
     }
 }
 
 /// <summary>How many calls are throttled before one succeeds.</summary>
-internal sealed record ThrottleScript(int Throttles)
+internal sealed record ThrottleScript(int Throttles, string Body = """{"embedding":[0.6,0.8],"inputTextTokenCount":1}""")
 {
     public int Calls { get; set; }
 }
@@ -99,7 +96,7 @@ public class BedrockFake : System.Reflection.DispatchProxy
 
         return Task.FromResult(new Amazon.BedrockRuntime.Model.InvokeModelResponse
         {
-            Body = new MemoryStream(Encoding.UTF8.GetBytes("""{"embedding":[0.6,0.8],"inputTextTokenCount":1}""")),
+            Body = new MemoryStream(Encoding.UTF8.GetBytes(script.Body)),
         });
     }
 }

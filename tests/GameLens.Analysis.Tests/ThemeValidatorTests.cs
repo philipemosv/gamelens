@@ -26,6 +26,7 @@ public class ThemeValidatorTests
     {
         Assert.NotEmpty(ThemeValidator.Validate(Draft(summary: "Buy keys at cheapkeys.com now."), Reviews));
         Assert.NotEmpty(ThemeValidator.Validate(Draft(title: "<b>Camera</b>"), Reviews));
+        Assert.NotEmpty(ThemeValidator.Validate(Draft(title: "Camera | lock-on"), Reviews));   // breaks markdown tables
     }
 
     [Fact]

@@ -107,7 +107,7 @@ Not changed: no fsync before rename (only matters on power loss for a local tool
 - One `games.json` index and one `reports/{appId}.json` per game, written by `GameLens.Publisher`. Same shape as the future API (stage 6), so the front end will not change when the source does.
 - **Deterministic output:** fixed field order, 2-space indent, `\n`, trailing newline; `asOf` comes from the data, never from the clock. A second run changes nothing (`0 changed`), so diffs in Git are real data changes.
 - `analysis: null` means the report is partial (no themes yet); the UI shows a notice instead of empty columns.
-- Theme `share` is a fraction 0..1 of the analysed reviews of that polarity.
+- Theme `share` is a fraction 0..1 of the analysed reviews of that polarity. *(Amended by D-036: estimated from a classified sample.)*
 - The index carries `reportPath`: the front end never builds file names. Paths are validated as relative `.json` paths under the data root.
 - `releaseDate` is in the contract; marking the end of early access on the chart is deferred.
 - The same example files in `contracts/` are tested byte for byte in C# and parsed in TypeScript, so both sides agree on the contract.
@@ -157,6 +157,7 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **Naming:** largest clusters first; the 15 reviews closest to the centre (≤600 chars each) go to the theme writer, which also answers `specific: true/false`. Generic clusters ("great game", memes) are dropped. Specific names are then grouped (D-030) and the 3 largest groups per polarity are published.
 
 ### D-025: Share means "main topic of", and generic reviews stay in the denominator
+- *Amended by D-036: shares now come from classifying a sample, not from cluster sizes; "main topic" and the denominator rule stay. The UI drops "analysed" and says shares are estimates.*
 - Amends D-018. k-means gives each review one cluster, so `share` = reviews whose **main** topic is the theme ÷ analysed reviews of that polarity. Reviews that mention several topics count once.
 - Generic clusters stay in the denominator, so shares sum to less than 1 and are never inflated.
 - The UI shows "Main topic of about 1 in 4 analysed negative reviews (24%)" (approved by the owner). No schema bump: field and type unchanged.
@@ -204,6 +205,36 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 ### D-032: TypeScript and Angular majors are updated by hand, not by Dependabot
 - Dependabot PR #5 (TypeScript 6.0 → 7.1) failed `npm ci`: `@angular/build` 22.3 requires `typescript >=6.0 <6.1`. Closed.
 - Angular dictates the TypeScript range, and Angular majors need `ng update` code migrations. Dependabot now ignores TypeScript major and minor updates and Angular majors; they move together with `ng update` when Angular supports the new TypeScript. Patch updates still come.
+
+### D-033: Embeddings move to Cohere Embed v4 (96 texts per call); Titan stays as an option
+- **Why:** Titan V2 takes one text per call, and this Free plan account was throttled below 120 calls/min, so a game's 2,524 reviews took ~45 min. Cohere Embed v4 on Bedrock takes up to 96 texts per call: ~27 calls, the whole Sekiro run (embeddings plus 22 DeepSeek calls) took 2.5 min.
+- **Price:** US$ 0.10-0.12 per 1M input tokens (public AWS price list, us-east-1), about US$ 0.03-0.04 per game; Titan was 0.02. The response has no token count, so cost is estimated from length.
+- `IEmbeddingClient` is batch-only (`MaxBatchSize`, a list of texts in, one unit vector per text out). Vectors are normalized in the client (the docs do not promise it). `input_type: clustering`, 512 dimensions, `truncate: RIGHT`, all in the cache key. Both documented response shapes are parsed.
+- **Access:** Cohere is sold through AWS Marketplace. The first call had to come from the owner's admin identity (AWS CloudShell; the Bedrock workbench does not support Embed v4); the IAM user only got `bedrock:InvokeModel` on the model ARN, no Marketplace permission. Billed through Marketplace, not Bedrock: check the bill after the first runs, and a public service needs the Paid plan.
+- **Lifecycle:** checked 2026-12-23: model card says Active. `Embeddings:Provider = Titan` switches back.
+- Switching model re-embedded and re-named everything; the Sekiro themes changed (D-030 numbers are from the Titan run).
+
+### D-034: Target scope is any Steam game, on demand
+- Owner's goal: reports for any Steam game, not only the six. Recorded in PROJECT.md (§5 and stages 5-7): analysis queued when someone opens a game without a report, sample-only collection, report cache per game, daily spend and abuse caps. Nothing built in stage 3.
+
+### D-035: Theme evaluation is automatic, with an LLM judge
+- **Why not human labels:** the owner chose not to label reviews by hand.
+- **Method:** the Analyzer records which published theme each analysed review got (`assignments.json`, with the SHA-256 of its `themes.json`; the evaluation refuses a mismatch). `--evaluate` draws a seeded sample of 60 reviews per polarity; the judge (DeepSeek with thinking enabled, a stronger mode than naming) sees each theme's title and summary, never shares or the pipeline's label, and names each review's main theme or none, plus other themes it mentions. One more call per polarity lists up to 3 frequent topics no theme covers (text checked like a theme, D-027).
+- **Metrics per polarity:** agreement, lenient agreement, Cohen's kappa (raw agreement is inflated when one label dominates), per-theme precision and recall, confusion matrix. About ±12 points with n=60. Report in `docs/eval/{appId}.md`: numbers and titles only, never review text.
+- **Cost:** 8 calls, cached; cap `Evaluation:MaxCallsPerRun`; dry-run estimate. *(Corrected after the pre-PR review: the first estimate, US$ 0.29, ignored that a label call may take 3 rounds and that the missed-topics call sends ~20k tokens. Now about US$ 0.74 worst case on Sekiro; real runs cost a fraction.)*
+- **Limitation:** an LLM judging (same vendor as the theme names, though cluster membership comes from Cohere and k-means). Amazon Nova as a judge from another vendor is an option.
+- **First result (Sekiro, Cohere run):** agreement 38% / 45%, kappa 0.19 for both polarities (slight). The judge says about 40% of reviews are mainly about none of the published themes, while the pipeline put every review in a theme: published shares are roughly double. Combat and difficulty overlap. Missed topics: camera and lock-on, death penalty, stealth (complaints); boss design, atmosphere, prosthetic tools (praise).
+
+### D-036: Shares come from classifying a sample, not from cluster sizes
+- **Why:** the first evaluation (D-035) showed cluster sizes double the shares: k-means puts every review in a cluster, while about 40% of reviews are mainly about none of the published themes.
+- **Now:** discovery picks up to 5 candidate themes per polarity (largest specific groups). A seeded uniform sample of up to 300 reviews per polarity (generic clusters included) is labelled by DeepSeek without thinking, temperature 0, with each review's main candidate or none. `share` = classified reviews whose main topic is T ÷ all classified reviews, so none and dropped candidates stay in the denominator. Candidates under 10 classified reviews are dropped as noise; the 3 highest shares are published, re-sorted by share. About ±5 points of sampling margin. Contract v1 unchanged; `reviews` now counts classified reviews.
+- ~30 classifier calls per game, cached, own cap (`MaxClassifierCallsPerRun`), in the estimate. Temperature 0 is not guaranteed deterministic on DeepSeek; the cache keeps re-runs stable.
+- **The model skips reviews:** without thinking it returned 19 labels for 20 reviews, always missing the last, and a retry repeated the gap. A partial answer is now kept and only the missing reviews are asked again (up to 3 rounds); duplicate or unknown numbers are still rejected.
+- **Residual risk, prompt injection:** a review shares a batch with 19 others and could try to steer their labels, moving a published share. Validation cannot see that. Mitigations: reviews are data in a JSON array, the theme text passed back is itself validated, one batch moves at most 20 of 300 labels (under 7 points), and the eval would show a sudden drop in agreement.
+- **Reviewer fixes:** caps now note that one classifier call may take 3 rounds × attempts and the estimate includes it; judge truncation is surrogate-safe like the classifier's; missed topics under 3 reviews are filtered in code, not only in the prompt; `|` is rejected in theme text (breaks report tables); the evaluation refuses a sample that no longer matches assignments.json.
+- **Claude PR review (#8), minors:** fixed: Cohere parsing rejects an unknown `response_type`; the dry run shows naming/grouping and classifier calls against their own caps; the game name is sanitised before it enters a prompt. Left as follow-ups: a total request budget per run in `DeepSeekChat` (today calls are capped and the estimate covers rounds × attempts); a total throttle-wait budget for Bedrock (bounded today, up to ~95 min if fully throttled); a shorter classifier answer without `also` (would change the prompt and the published shares, so it waits for the next re-run); renaming `ThemeWriterException` to a neutral `DeepSeekException`.
+- **The evaluation now measures the published numbers**: assignments.json holds the classifier's labels, the judge numbers themes in the same (discovery) order, and the report compares published vs judge share per theme. Same vendor and same prompt, only thinking differs: this measures consistency, not validity. A judge from another vendor (Amazon Nova) is the follow-up.
+- **Result (Sekiro):** agreement 77% / 73%, kappa 0.66 / 0.58 (was 0.19 / 0.19). The classifier is still more generous than the judge: the judge says none for 48% / 60% of reviews against 32% / 36% published, and "Hard but rewarding difficulty" is 36% published vs 18% by the judge. Remaining missed topics: camera and lock-on, input lag, controller detection (complaints); story and atmosphere, wish for more content, stealth (praise).
 
 ### AI mistakes and fixes (stage 3)
 - **Assumed the documented Titan quota (6,000 requests/min) applied to this account.** It was throttled twice; pacing and long pauses were added (D-029).
