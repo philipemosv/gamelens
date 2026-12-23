@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.BedrockRuntime" />
+    <!-- Required by the SDK to resolve IAM Identity Center (SSO) profiles at runtime. -->
+    <PackageReference Include="AWSSDK.SSO" />
+    <PackageReference Include="AWSSDK.SSOOIDC" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameLens.Analysis\GameLens.Analysis.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GameLens.Analysis.Tests" />
+  </ItemGroup>
+
+</Project>

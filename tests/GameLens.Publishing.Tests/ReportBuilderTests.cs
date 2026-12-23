@@ -135,4 +135,26 @@ public class ReportBuilderTests
 
         Assert.Equal(2, ReportBuilder.Build(Sekiro, series).Monthly.Count);
     }
+
+    [Fact]
+    public void Serialize_ReportWithThemes_MatchesTheCommittedContractExampleByteForByte()
+    {
+        static Core.Analysis.AnalysedTheme T(string id, string title, string summary, double share) => new(id, title, summary, share, 0);
+        var analysis = new Core.Analysis.AnalysisResult(
+            new DateOnly(2019, 3, 21), new DateOnly(2019, 6, 9), 120, 80, 40, "titan", "deepseek",
+            [
+                T("difficulty-spikes", "Difficulty spikes", "Some bosses feel far harder than the areas before them.", 0.42),
+                T("camera", "Camera in tight spaces", "The camera loses the target near walls and in small rooms.", 0.31),
+                T("pc-performance", "PC performance", "Stutter and frame drops on some hardware.", 0.12),
+            ],
+            [
+                T("combat", "Combat and parrying", "Deflecting attacks makes fights tense and rewarding.", 0.58),
+                T("level-design", "Level design", "Vertical, interconnected areas worth exploring.", 0.27),
+                T("art-direction", "Art direction", "A striking take on Sengoku-era Japan.", 0.19),
+            ]);
+
+        var bytes = ContractJson.Serialize(ReportBuilder.Build(Sekiro, Series, analysis));
+
+        Assert.Equal(System.Text.Encoding.UTF8.GetString(Contract("report.v1.with-themes.example.json")), System.Text.Encoding.UTF8.GetString(bytes));
+    }
 }

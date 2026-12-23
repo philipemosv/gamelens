@@ -30,7 +30,10 @@ public sealed record ReportTotals(int Reviews, int Positive, int Negative, doubl
 public sealed record ThemeAnalysis(int ReviewsAnalyzed, DateOnly From, DateOnly To);
 
 /// <param name="Id">Stable slug, so later features can track a theme over time.</param>
-/// <param name="Share">0..1: fraction of the analysed reviews of this polarity that mention it.</param>
+/// <param name="Share">
+/// 0..1: fraction of the analysed reviews of this polarity whose <b>main</b> topic is this theme (one
+/// cluster per review). Generic clusters stay in the denominator, so shares sum to less than 1.
+/// </param>
 public sealed record Theme(string Id, string Title, string Summary, double Share);
 
 /// <param name="Partial">True only for the current, still-growing month; omitted otherwise.</param>

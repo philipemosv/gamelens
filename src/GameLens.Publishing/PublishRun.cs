@@ -31,7 +31,7 @@ public static class PublishRun
         foreach (var game in games)
         {
             using var stream = File.OpenRead(SeriesPath(dataDirectory, game));
-            reports.Add(ReportBuilder.Build(game, ContractJson.ReadSeries(stream)));
+            reports.Add(ReportBuilder.Build(game, ContractJson.ReadSeries(stream), ReadAnalysis(dataDirectory, game)));
         }
 
         // Write only after every report built: an invalid series stops the run before any file changes.
@@ -40,6 +40,19 @@ public static class PublishRun
         var indexChanged = PublishedFiles.WriteIfChanged(
             Path.Combine(outputDirectory, "games.json"), ContractJson.Serialize(ReportBuilder.BuildIndex(reports)));
         return new PublishResult(reports, [], changed, indexChanged);
+    }
+
+    /// <summary>Themes are optional: a game without analysis is published as a partial report.</summary>
+    private static Core.Analysis.AnalysisResult? ReadAnalysis(string dataDirectory, Game game)
+    {
+        var path = Path.Combine(dataDirectory, game.AppId.Value.ToString(CultureInfo.InvariantCulture), "analysis", "themes.json");
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        using var stream = File.OpenRead(path);
+        return ContractJson.ReadAnalysis(stream);
     }
 
     private static string SeriesPath(string dataDirectory, Game game) =>

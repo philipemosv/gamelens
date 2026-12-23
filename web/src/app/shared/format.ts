@@ -37,3 +37,13 @@ export function formatDate(isoDate: string): string {
   const [year, m, d] = isoDate.slice(0, 10).split('-');
   return `${monthNames[Number(m) - 1]} ${Number(d)}, ${year}`;
 }
+
+/**
+ * Theme share as people read it: 0.24 → "Main topic of about 1 in 4 analysed negative reviews (24%)".
+ * "Main topic" because each review counts for one theme only (its cluster), not every theme it mentions.
+ */
+export function formatShare(share: number, polarity: string): string {
+  const percent = Math.round(share * 100);
+  const oneIn = Math.max(1, Math.round(1 / Math.max(share, 0.001)));
+  return `Main topic of about 1 in ${oneIn} analysed ${polarity} reviews (${percent}%)`;
+}

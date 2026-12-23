@@ -1,12 +1,17 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/GameLens.Analysis/GameLens.Analysis.csproj" />
+    <Project Path="src/GameLens.Analyzer/GameLens.Analyzer.csproj" />
+    <Project Path="src/GameLens.Bedrock/GameLens.Bedrock.csproj" />
     <Project Path="src/GameLens.Collector/GameLens.Collector.csproj" />
     <Project Path="src/GameLens.Core/GameLens.Core.csproj" />
+    <Project Path="src/GameLens.DeepSeek/GameLens.DeepSeek.csproj" />
     <Project Path="src/GameLens.Publisher/GameLens.Publisher.csproj" />
     <Project Path="src/GameLens.Publishing/GameLens.Publishing.csproj" />
     <Project Path="src/GameLens.Steam/GameLens.Steam.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/GameLens.Analysis.Tests/GameLens.Analysis.Tests.csproj" />
     <Project Path="tests/GameLens.Collector.Tests/GameLens.Collector.Tests.csproj" />
     <Project Path="tests/GameLens.Core.Tests/GameLens.Core.Tests.csproj" />
     <Project Path="tests/GameLens.Publishing.Tests/GameLens.Publishing.Tests.csproj" />

@@ -1,0 +1,91 @@
+using System.Text.RegularExpressions;
+
+namespace GameLens.Analysis;
+
+/// <summary>
+/// Checks LLM output before it can be published under the project's name. Theme text is built
+/// from untrusted review text, so it may echo injected instructions, links or whole quotes.
+/// </summary>
+public static partial class ThemeValidator
+{
+    public const int MaxTitleLength = 60;
+    public const int MaxSummaryLength = 200;
+
+    /// <summary>Longest run of consecutive words allowed in common with any input review.</summary>
+    public const int MaxCopiedWords = 7;
+
+    public static IReadOnlyList<string> Validate(ThemeDraft draft, IReadOnlyList<string> reviews)
+    {
+        var errors = new List<string>();
+        Check(errors, "title", draft.Title, MaxTitleLength);
+        Check(errors, "summary", draft.Summary, MaxSummaryLength);
+
+        var copied = LongestCommonRun(Words(draft.Title + " . " + draft.Summary), reviews.Select(Words));
+        if (copied > MaxCopiedWords)
+        {
+            errors.Add($"copies {copied} consecutive words from a review (max {MaxCopiedWords})");
+        }
+
+        return errors;
+    }
+
+    private static void Check(List<string> errors, string field, string value, int max)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            errors.Add($"{field} is empty");
+            return;
+        }
+
+        if (value.Length > max)
+        {
+            errors.Add($"{field} is {value.Length} characters (max {max})");
+        }
+
+        if (Link().IsMatch(value))
+        {
+            errors.Add($"{field} contains a link");
+        }
+
+        if (value.IndexOfAny(['<', '>', '`', '{', '}']) >= 0 || value.Contains('\n', StringComparison.Ordinal))
+        {
+            errors.Add($"{field} contains markup or line breaks");
+        }
+    }
+
+    private static string[] Words(string text) =>
+        [.. WordPattern().Matches(text.ToLowerInvariant()).Select(m => m.Value)];
+
+    /// <summary>Longest run of consecutive words shared by the output and any review.</summary>
+    internal static int LongestCommonRun(string[] output, IEnumerable<string[]> reviews)
+    {
+        var longest = 0;
+        foreach (var review in reviews)
+        {
+            // Classic dynamic programming over two word arrays; texts are short.
+            var previous = new int[review.Length + 1];
+            for (var i = 1; i <= output.Length; i++)
+            {
+                var current = new int[review.Length + 1];
+                for (var j = 1; j <= review.Length; j++)
+                {
+                    if (output[i - 1] == review[j - 1])
+                    {
+                        current[j] = previous[j - 1] + 1;
+                        longest = Math.Max(longest, current[j]);
+                    }
+                }
+
+                previous = current;
+            }
+        }
+
+        return longest;
+    }
+
+    [GeneratedRegex(@"https?://|www\.|\b[a-z0-9-]+\.(com|net|org|io|gg|ru|cn)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Link();
+
+    [GeneratedRegex(@"[\p{L}\p{N}']+")]
+    private static partial Regex WordPattern();
+}
