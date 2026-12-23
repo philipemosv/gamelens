@@ -248,3 +248,44 @@ My first answers, then the corrected version.
    Close, but it is more **texts** per request, not more words. Titan takes one text per call; Cohere Embed v4 takes up to 96. Each review is still embedded whole (the per-text size barely matters), and the account's limit counts **requests**, not words. So 2,524 calls at about 1 per second became 27 calls. The tokens, and the price per token, stay about the same; what disappears is the round trips. .NET comparison: `SqlBulkCopy` instead of one `INSERT` per row, or one RabbitMQ batch publish instead of 2,500 single publishes.
 5. **DeepSeek sometimes returned 19 labels for 20 reviews. Why did repeating the same call not fix it, and what did we do?** *(No answer; explanation recorded.)*
    At temperature 0 the same input gives almost the same output, so the same prompt skipped the same last review again: a retry only helps when the failure is random (a timeout, a 500), not when it follows from the input. We first improved the error message to see **which** number was missing (always the last). The fix keeps the 19 good labels and sends a new call with only the missing reviews, renumbered from 1, for up to 3 rounds; duplicates or unknown numbers are still rejected. It costs one tiny extra call instead of three failed full ones, and the round limit is in the cost estimate. RabbitMQ comparison: acknowledge the messages that were processed and redeliver only the failed ones, instead of requeuing the whole batch.
+
+## Stage 4: the site online (S3, CloudFront, CDK, OIDC)
+
+### S3 as a private file store
+- After `ng build` the site is only files: HTML, JS, CSS and the report JSON. S3 stores them; nothing runs on a server.
+- The bucket is **private**. Only our CloudFront distribution may read it, through **Origin Access Control (OAC)**: CloudFront signs each request, and the bucket policy allows only that distribution (`AWS:SourceArn`).
+- Without `s3:ListBucket`, S3 answers **403** for a missing file, so it does not reveal what exists. We grant list to CloudFront too, so a missing report is a real **404**.
+- Comparison: a file share that only the IIS service account can read, not every user.
+
+### CloudFront (CDN)
+- Copies of the files at edge locations near the visitor, with free HTTPS on `*.cloudfront.net`.
+- **Cache-Control decides how long a copy lives.** Files with a hash in the name (`main-AB12.js`) never change, so 1 year `immutable`; `index.html` and data for 60 s. After a deploy, an **invalidation** of `/*` drops every copy (1,000 paths per month free; `/*` counts as one).
+- **CloudFront Functions** are tiny JavaScript functions at the edge. Ours sends Angular routes such as `/games/814380` to `index.html`; files and `/data/` pass through, so missing data stays a 404.
+- Comparison: ASP.NET output caching, spread over hundreds of servers, with `VaryByParam` replaced by the cache policy.
+
+### Security headers
+- **CSP** (`Content-Security-Policy`) tells the browser what may run: here only scripts from our own origin, no inline scripts. An injected `<script>` would not execute.
+- Angular's production build added a small inline script to load CSS without blocking; the CSP blocked it, so the option (`inlineCritical`) is off and the deploy job fails if an inline script appears.
+- **HSTS**: the browser uses HTTPS only for a year. **X-Frame-Options: DENY**: no one can embed the site in a frame (clickjacking).
+
+### Infrastructure as code with CDK
+- C# classes describe the resources; `cdk synth` turns them into a CloudFormation template; `cdk deploy` asks CloudFormation to create or change them, and to roll back if a step fails.
+- `cdk diff` shows the change before applying it, like reviewing an EF Core migration script before `database update`.
+- **Bootstrap:** once per account and Region, `cdk bootstrap` creates a bucket, an ECR repository and roles that deployments use. By default the CloudFormation role gets `AdministratorAccess`; `--cloudformation-execution-policies` narrows it. A likely interview question.
+- Tests read the synthesized template (`Template.FromStack`): "is the bucket public?", "does the role trust only our repo?". No AWS account needed.
+
+### GitHub OIDC: deploying without keys
+- GitHub Actions asks GitHub for a signed token that says "repo X, environment production". AWS checks the signature against the OIDC provider, checks `aud` and `sub` against the role's trust policy, and returns credentials valid for one hour.
+- No secret is stored in GitHub. A leaked workflow log contains nothing reusable.
+- New repos get **immutable subjects** with numeric owner and repo ids, so a renamed or transferred repo cannot inherit the trust. We read the real token once instead of guessing its format.
+- The **environment** `production` only accepts the `main` branch, and the role trusts only that environment: enforced on both sides.
+- Comparison: Windows Authentication (Kerberos) instead of a SQL login and password in the connection string.
+
+### AWS accounts, organizations and Regions
+- New accounts live inside an AWS-managed organization. Its **service control policies (SCPs)** cap what any identity in the account may do, even an administrator: an explicit deny in an SCP always wins.
+- Ours allowed only global services in us-east-1 and everything in the home Region, us-east-2. CloudFormation failed in us-east-1 and worked in us-east-2.
+- Lesson from a mistake: an "access denied" deserves a look at **which policy** and **which Region** before any irreversible fix.
+
+### Cost protection
+- Budgets with email alerts are free: US$ 5 and US$ 20 actual, US$ 20 forecast. They warn; they do not stop anything.
+- A budget **action** can apply a deny policy automatically, but it blocks new resources, not the traffic cost of a distribution that already exists. Planned for stage 7 with the application's own caps.
