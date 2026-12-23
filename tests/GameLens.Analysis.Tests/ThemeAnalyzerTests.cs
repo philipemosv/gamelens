@@ -102,6 +102,51 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_GroupedThemes_AreMergedWithTheirReviewsAdded()
+    {
+        _writer.Merge = [1, 2];   // topics 1 and 2 are the same complaint
+
+        var result = await RunAsync();
+
+        Assert.Equal(["Topics 1 and 2", "Topic 3"], result.Complaints.Select(t => t.Title));
+        Assert.Equal([0.5, 0.1], result.Complaints.Select(t => t.Share));   // 30 + 20 of 100
+        Assert.Equal("topics-1-and-2", result.Complaints[0].Id);
+    }
+
+    [Fact]
+    public async Task Run_ThemeDroppedWhenGrouped_IsNotPublishedButStaysInTheDenominator()
+    {
+        _writer.Drop = 1;
+
+        var result = await RunAsync();
+
+        Assert.Equal(["Topic 2", "Topic 3"], result.Complaints.Select(t => t.Title));
+        Assert.Equal([0.2, 0.1], result.Complaints.Select(t => t.Share));
+    }
+
+    [Fact]
+    public async Task Run_GroupingThatLeavesAThemeOut_FailsAndIsNotCached()
+    {
+        _writer.Omit = 3;
+
+        await Assert.ThrowsAsync<ThemeAnalysisException>(RunAsync);
+        _writer.Omit = null;
+        var groupingsBefore = _writer.GroupingCalls;
+        await RunAsync();
+
+        Assert.True(_writer.GroupingCalls > groupingsBefore);
+    }
+
+    [Fact]
+    public async Task Run_SendsOnlySpecificThemesToGrouping_LargestFirst()
+    {
+        await RunAsync();
+
+        Assert.Equal(["Topic 1", "Topic 2", "Topic 3"], _writer.LastNegativeGrouping!.Themes.Select(t => t.Title));
+        Assert.Equal([30, 20, 10], _writer.LastNegativeGrouping.Themes.Select(t => t.Reviews));
+    }
+
+    [Fact]
     public async Task Run_NoSpecificCluster_Fails()
     {
         _writer.AllGeneric = true;
@@ -121,7 +166,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     private static int TopicOf(string text) =>
         int.Parse(TopicPattern().Match(text).Groups[1].Value, CultureInfo.InvariantCulture);
 
-    [GeneratedRegex(@"topic-(\d+)")]
+    [GeneratedRegex(@"topic[- ](\d+)", RegexOptions.IgnoreCase)]
     private static partial Regex TopicPattern();
 
     /// <summary>One direction per topic plus a little per-text noise.</summary>
@@ -151,7 +196,52 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
 
         public bool AllGeneric { get; set; }
 
+        /// <summary>Topics put in one group with a new title.</summary>
+        public int[]? Merge { get; set; }
+
+        /// <summary>Topic whose group is marked generic.</summary>
+        public int? Drop { get; set; }
+
+        /// <summary>Topic left out of the answer (an invalid grouping).</summary>
+        public int? Omit { get; set; }
+
+        public int GroupingCalls { get; private set; }
+
+        public ThemeGroupingRequest? LastNegativeGrouping { get; private set; }
+
         public string ModelKey => "fake-writer";
+
+        public string GroupingModelKey => "fake-grouper";
+
+        public Task<ThemeGrouping> GroupAsync(ThemeGroupingRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            GroupingCalls++;
+            if (request.Polarity == Polarity.Negative)
+            {
+                LastNegativeGrouping = request;
+            }
+
+            var topics = request.Themes.Select(t => TopicOf(t.Title)).ToList();
+            var groups = new List<ThemeGroup>();
+            var merged = topics.Select((topic, i) => (topic, i)).Where(x => Merge?.Contains(x.topic) == true).Select(x => x.i).ToList();
+            if (merged.Count > 1)
+            {
+                groups.Add(new ThemeGroup(merged, true, $"Topics {string.Join(" and ", Merge!)}", "Players discuss these topics together."));
+            }
+
+            for (var i = 0; i < topics.Count; i++)
+            {
+                if ((merged.Count > 1 && merged.Contains(i)) || topics[i] == Omit)
+                {
+                    continue;
+                }
+
+                groups.Add(new ThemeGroup([i], topics[i] != Drop, null, null));
+            }
+
+            return Task.FromResult(new ThemeGrouping(groups, "fake-model-1"));
+        }
 
         public Task<ThemeDraft> DescribeAsync(ThemeRequest request, CancellationToken cancellationToken)
         {

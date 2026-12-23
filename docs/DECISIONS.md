@@ -154,7 +154,7 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **Adaptive window:** starts at the last 12 months and grows backwards until each polarity has at least 500 eligible reviews. Sekiro: 12 months had only 298 negative reviews; the window became 19 months (524). The actual dates go to `analysis.from/to`. Not enough in the whole history → the run fails instead of publishing weak themes.
 - **Sample:** seeded uniform, up to 2,000 per polarity (no month stratification: uniform sampling is already proportional).
 - **Clustering:** k-means++ with a fixed seed, 5 restarts, lowest inertia; k = 10 per polarity, fixed (no automatic k selection). Titan vectors are 512-d and normalized, so Euclidean distance ranks like cosine.
-- **Naming:** largest clusters first; the 15 reviews closest to the centre (≤600 chars each) go to the theme writer, which also answers `specific: true/false`. Generic clusters ("great game", memes) are dropped; the first 3 specific clusters per polarity are published.
+- **Naming:** largest clusters first; the 15 reviews closest to the centre (≤600 chars each) go to the theme writer, which also answers `specific: true/false`. Generic clusters ("great game", memes) are dropped. Specific names are then grouped (D-030) and the 3 largest groups per polarity are published.
 
 ### D-025: Share means "main topic of", and generic reviews stay in the denominator
 - Amends D-018. k-means gives each review one cluster, so `share` = reviews whose **main** topic is the theme ÷ analysed reviews of that polarity. Reviews that mention several topics count once.
@@ -182,6 +182,15 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - Second run at 2 calls/s with adaptive retries: 983 more embeddings in ~8 minutes, then throttled again; a single call 20 s later worked, so the account quota is per minute and below 120 requests/min (the IAM user cannot read Service Quotas; the owner can check it in the console).
 - Now: token bucket at **1 call/s**, concurrency 2, SDK adaptive retry mode (up to 8 retries), and when the SDK still gives up on throttling, the Titan client pauses 30 s, 60 s, then 120 s before failing. The architect review had called a token bucket unnecessary; reality said otherwise. Every paid embedding was kept by the cache across the failed runs.
 
+### D-030: Near-duplicate themes are grouped by the LLM, not by an embedding threshold
+- **Problem:** on Sekiro the top 3 praise themes all said "hard but rewarding combat", and two complaints overlapped. k-means splits one dominant topic into several clusters.
+- **Tried first: cosine similarity of title + summary embeddings.** Measured on the real names: same-topic pairs scored 0.64-0.81, merely related pairs 0.63-0.75, unrelated 0.32. The ranges overlap, so no threshold works; the guessed 0.85 merged nothing. Removed.
+- **Now:** after naming every cluster, one extra call per polarity gets the specific names (index, title, summary, size) as data and returns groups. The prompt says to merge only the *same* complaint or praise, not the same area of the game, with a counter-example. Groups of 2+ get a new title and summary; a single theme keeps its text. A group may be marked generic, which drops it from publication but keeps it in the share denominator.
+- **Checked in code, not trusted:** every theme exactly once (a theme left out is an error, never a silent drop), no unknown index or empty group, merged text passes the D-027 rules against the reviews of all merged clusters. Checked inside the writer's retry loop and again in the analyzer, also for cached answers.
+- Grouping uses temperature 0 and its own `max_tokens` (1,500: 500 would truncate several merged texts). Cache key: prompt version, settings, game, polarity and the ordered names and sizes. Cost: 2 calls per run, under US$ 0.01.
+- **Result on Sekiro:** complaints became 3 distinct themes (unfair parry difficulty 47%, no build variety 33%, PC launch and controller issues 11%, which was hidden before); praise became one theme (combat mastery 76%) because every other praise cluster was generic or a meme. Fewer than 3 themes are published when that is what the data says.
+- **Risk:** over-merging into an umbrella theme inflates one share. To be measured on the labelled set (eval). A fixed taxonomy (PROJECT.md §9 item 0) is the long-term answer.
+
 ### AI mistakes and fixes (stage 3)
 - **Assumed the documented Titan quota (6,000 requests/min) applied to this account.** It was throttled twice; pacing and long pauses were added (D-029).
 - **Recommended IAM Identity Center before checking the account plan.** On a Free plan account it needs an irreversible upgrade; switched to a least-privilege IAM user after reading the docs (D-028).
@@ -189,6 +198,7 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **Lowered the default embedding rate without updating test options**, so the analyzer tests took minutes; tests now set their own rate.
 - **Wrote the AWS client fake as a sealed `DispatchProxy`**, which .NET rejects; rewrote it as a plain proxy with separate state.
 - **Read the user-secrets file with plain UTF-8**; .NET writes it with a BOM. Only my check script was affected.
+- **Guessed a similarity threshold (0.85) for merging themes** without measuring; it merged nothing. Measured the real scores, found they overlap, and replaced the approach (D-030).
 - **Told the owner he was on the AWS console** when the screenshot showed the AWS Builder ID profile page, which is not an AWS account; corrected after the next screenshot.
 
 ### AI mistakes and fixes (stage 2)

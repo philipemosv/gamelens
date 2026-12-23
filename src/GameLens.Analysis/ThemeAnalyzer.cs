@@ -67,8 +67,8 @@ public sealed class CostLimitExceededException(string message) : Exception(messa
 public sealed class ThemeAnalysisException(string message) : Exception(message);
 
 /// <summary>
-/// Sample → embeddings → clusters per polarity → a name for the largest specific clusters.
-/// Share = cluster size ÷ analysed reviews of that polarity ("main topic of"), with generic
+/// Sample → embeddings → clusters per polarity → a name per cluster → names grouped by the
+/// complaint or praise they describe. Share = reviews of the grouped clusters ÷ analysed reviews of that polarity ("main topic of"), with generic
 /// clusters kept in the denominator so shares are never inflated.
 /// </summary>
 public sealed partial class ThemeAnalyzer(
@@ -78,20 +78,29 @@ public sealed partial class ThemeAnalyzer(
     ILogger<ThemeAnalyzer> logger)
 {
     private const string PromptVersion = "theme-v1";
+    private const string GroupingPromptVersion = "consolidate-v1";
 
     // Rough size of one theme call: ~15 reviews of ≤600 chars plus instructions, and a short answer.
     private const int EstimatedThemeInputTokens = 3_000;
     private const int EstimatedThemeOutputTokens = 200;
 
+    // One grouping call per polarity: ~10 short names in, groups with a few merged texts out.
+    private const int EstimatedGroupingInputTokens = 1_500;
+    private const int EstimatedGroupingOutputTokens = 1_000;
+
     public AnalysisPlan Plan(ReviewSample sample, AnalysisCache cache)
     {
         var missing = All(sample).Where(r => !cache.TryGetEmbedding(EmbeddingKey(r), out _)).ToList();
         var tokens = missing.Sum(r => (long)EstimateTokens(r.Text));
-        var themeCalls = options.Clusters * 2;
+        var namingCalls = options.Clusters * 2;
+        const int groupingCalls = 2;
+        var themeCalls = namingCalls + groupingCalls;
 
         var usd = tokens / 1_000_000m * options.EmbeddingPricePerMillionTokens
-            + themeCalls * (EstimatedThemeInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
-                + EstimatedThemeOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens);
+            + namingCalls * (EstimatedThemeInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
+                + EstimatedThemeOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens)
+            + groupingCalls * (EstimatedGroupingInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
+                + EstimatedGroupingOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens);
         return new AnalysisPlan(sample, missing.Count, tokens, themeCalls, decimal.Round(usd, 4));
     }
 
@@ -194,16 +203,11 @@ public sealed partial class ThemeAnalyzer(
             .ThenBy(c => c.Index)
             .ToList();
 
-        var themes = new List<AnalysedTheme>();
-        var ids = new HashSet<string>(StringComparer.Ordinal);
+        // 1. Every cluster gets a name (cached per cluster).
+        var candidates = new List<CandidateTheme>();
         var calls = 0;
         foreach (var (index, members) in clusters)
         {
-            if (themes.Count == options.ThemesPerPolarity)
-            {
-                break;
-            }
-
             var representatives = members
                 .OrderBy(i => KMeans.SquaredDistance(vectors[i], clustering.Centroids[index]))
                 .ThenBy(i => reviews[i].Id, StringComparer.Ordinal)
@@ -229,27 +233,100 @@ public sealed partial class ThemeAnalyzer(
 
             models.Add(draft.Model);
             LogCluster(polarity, members.Count, draft.Specific, draft.Title);
-            if (!draft.Specific)
+            if (draft.Specific)
             {
-                continue;
+                candidates.Add(new CandidateTheme(draft.Title.Trim(), draft.Summary.Trim(), members.Count, representatives));
             }
-
-            var id = Slug.From(draft.Title);
-            for (var n = 2; !ids.Add(id); n++)
-            {
-                id = $"{Slug.From(draft.Title)}-{n}";
-            }
-
-            var share = Math.Round((double)members.Count / reviews.Count, 3, MidpointRounding.AwayFromZero);
-            themes.Add(new AnalysedTheme(id, draft.Title.Trim(), draft.Summary.Trim(), share, members.Count));
         }
 
-        if (themes.Count == 0)
+        if (candidates.Count == 0)
         {
             throw new ThemeAnalysisException($"No specific {polarity} theme among {clusters.Count} clusters.");
         }
 
+        // 2. Names that describe the same complaint or praise are grouped (one call, cached).
+        var (grouping, called) = await GroupAsync(new ThemeGroupingRequest(gameName, polarity, candidates), cache, cancellationToken).ConfigureAwait(false);
+        calls += called;
+        if (grouping.Groups.Count > 0 && candidates.Count > 1)
+        {
+            models.Add(grouping.Model);
+        }
+
+        // 3. Published themes: specific groups, largest first; ties by first member (deterministic).
+        var groups = grouping.Groups
+            .Select(g => (Group: g, Reviews: g.Members.Sum(m => candidates[m].Reviews), First: g.Members.Min()))
+            .ToList();
+        foreach (var (group, size, _) in groups)
+        {
+            var names = string.Join(" + ", group.Members.Select(m => $"\"{candidates[m].Title}\""));
+            if (!group.Specific)
+            {
+                LogDropped(polarity, names, size);
+            }
+            else if (group.Members.Count > 1)
+            {
+                LogMerged(polarity, names, group.Title!, size);
+            }
+        }
+
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var themes = new List<AnalysedTheme>();
+        foreach (var (group, size, _) in groups.Where(g => g.Group.Specific).OrderByDescending(g => g.Reviews).ThenBy(g => g.First).Take(options.ThemesPerPolarity))
+        {
+            var single = group.Members.Count == 1 ? candidates[group.Members[0]] : null;
+            var title = single?.Title ?? group.Title!.Trim();
+            var summary = single?.Summary ?? group.Summary!.Trim();
+            var id = Slug.From(title);
+            for (var n = 2; !ids.Add(id); n++)
+            {
+                id = $"{Slug.From(title)}-{n}";
+            }
+
+            var share = Math.Round((double)size / reviews.Count, 3, MidpointRounding.AwayFromZero);
+            themes.Add(new AnalysedTheme(id, title, summary, share, size));
+        }
+
+        if (themes.Count == 0)
+        {
+            throw new ThemeAnalysisException($"Every {polarity} theme was judged generic when grouped.");
+        }
+
         return (themes, calls);
+    }
+
+    private async Task<(ThemeGrouping Grouping, int Calls)> GroupAsync(ThemeGroupingRequest request, AnalysisCache cache, CancellationToken cancellationToken)
+    {
+        if (request.Themes.Count == 1)
+        {
+            return (new ThemeGrouping([new ThemeGroup([0], true, null, null)], ""), 0);
+        }
+
+        var key = AnalysisCache.Key(
+        [
+            GroupingPromptVersion, writer.GroupingModelKey, request.GameName, request.Polarity.ToString(),
+            .. request.Themes.SelectMany(t => new[] { t.Title, t.Summary, t.Reviews.ToString(CultureInfo.InvariantCulture) }),
+        ]);
+        var grouping = cache.GetGrouping(key);
+        var calls = 0;
+        if (grouping is null)
+        {
+            calls = 1;
+            grouping = await writer.GroupAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Checked again here, also for cached answers: the writer is swappable and the cache is a file.
+        var errors = ThemeGroupingValidator.Validate(grouping, request);
+        if (errors.Count > 0)
+        {
+            throw new ThemeAnalysisException($"Theme grouping rejected ({request.Polarity}): {string.Join("; ", errors)}.");
+        }
+
+        if (calls > 0)
+        {
+            await cache.SaveGroupingAsync(key, grouping, cancellationToken).ConfigureAwait(false);
+        }
+
+        return (grouping, calls);
     }
 
     private string EmbeddingKey(SampledReview review) => AnalysisCache.Key(embeddings.ModelKey, review.Text);
@@ -269,6 +346,12 @@ public sealed partial class ThemeAnalyzer(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Polarity} cluster of {Size}: specific={Specific} \"{Title}\"")]
     private partial void LogCluster(Polarity polarity, int size, bool specific, string title);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Polarity} merged {Names} into \"{Title}\" ({Size} reviews)")]
+    private partial void LogMerged(Polarity polarity, string names, string title, int size);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Polarity} dropped as generic when grouped: {Names} ({Size} reviews)")]
+    private partial void LogDropped(Polarity polarity, string names, int size);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Themes: {Complaints} complaints, {Praise} praise; {Calls} new theme calls")]
     private partial void LogDone(int complaints, int praise, int calls);

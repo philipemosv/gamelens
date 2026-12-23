@@ -9,6 +9,7 @@ namespace GameLens.Analysis;
 
 [JsonSerializable(typeof(CachedEmbedding))]
 [JsonSerializable(typeof(ThemeDraft))]
+[JsonSerializable(typeof(ThemeGrouping))]
 [JsonSerializable(typeof(AnalysisResult))]
 [JsonSerializable(typeof(Review))]
 internal sealed partial class AnalysisJsonContext : JsonSerializerContext;

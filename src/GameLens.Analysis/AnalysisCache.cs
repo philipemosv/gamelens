@@ -14,6 +14,7 @@ public sealed class AnalysisCache
 {
     private readonly string _embeddingsPath;
     private readonly string _themesDirectory;
+    private readonly string _groupingsDirectory;
     private readonly ConcurrentDictionary<string, float[]> _embeddings;
     private readonly ConcurrentDictionary<string, bool> _newEmbeddings = new(StringComparer.Ordinal);
 
@@ -21,6 +22,7 @@ public sealed class AnalysisCache
     {
         _embeddingsPath = Path.Combine(analysisDirectory, "cache", "embeddings.jsonl");
         _themesDirectory = Path.Combine(analysisDirectory, "cache", "themes");
+        _groupingsDirectory = Path.Combine(analysisDirectory, "cache", "groupings");
         _embeddings = new ConcurrentDictionary<string, float[]>(LoadEmbeddings(_embeddingsPath), StringComparer.Ordinal);
     }
 
@@ -58,25 +60,34 @@ public sealed class AnalysisCache
         }
     }
 
-    public ThemeDraft? GetTheme(string key)
+    public ThemeDraft? GetTheme(string key) => Read(_themesDirectory, key, AnalysisJson.Context.ThemeDraft);
+
+    public Task SaveThemeAsync(string key, ThemeDraft draft, CancellationToken cancellationToken) =>
+        WriteAsync(_themesDirectory, key, JsonSerializer.SerializeToUtf8Bytes(draft, AnalysisJson.Context.ThemeDraft), cancellationToken);
+
+    public ThemeGrouping? GetGrouping(string key) => Read(_groupingsDirectory, key, AnalysisJson.Context.ThemeGrouping);
+
+    public Task SaveGroupingAsync(string key, ThemeGrouping grouping, CancellationToken cancellationToken) =>
+        WriteAsync(_groupingsDirectory, key, JsonSerializer.SerializeToUtf8Bytes(grouping, AnalysisJson.Context.ThemeGrouping), cancellationToken);
+
+    private static T? Read<T>(string directory, string key, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type)
     {
-        var path = Path.Combine(_themesDirectory, key + ".json");
+        var path = Path.Combine(directory, key + ".json");
         if (!File.Exists(path))
         {
-            return null;
+            return default;
         }
 
         using var stream = File.OpenRead(path);
-        return JsonSerializer.Deserialize(stream, AnalysisJson.Context.ThemeDraft);
+        return JsonSerializer.Deserialize(stream, type);
     }
 
-    public async Task SaveThemeAsync(string key, ThemeDraft draft, CancellationToken cancellationToken)
+    private static async Task WriteAsync(string directory, string key, byte[] bytes, CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(_themesDirectory);
-        var path = Path.Combine(_themesDirectory, key + ".json");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, key + ".json");
         var temp = path + ".tmp";
-        await File.WriteAllBytesAsync(temp, JsonSerializer.SerializeToUtf8Bytes(draft, AnalysisJson.Context.ThemeDraft), cancellationToken)
-            .ConfigureAwait(false);
+        await File.WriteAllBytesAsync(temp, bytes, cancellationToken).ConfigureAwait(false);
         File.Move(temp, path, overwrite: true);
     }
 
