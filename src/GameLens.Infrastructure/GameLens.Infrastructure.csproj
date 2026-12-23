@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- CA1806: CDK constructs register themselves in their scope; "new X(...)" alone is the idiom.
+         CA1711: "...Stack" is the CDK naming convention for stacks, not a collection type. -->
+    <NoWarn>$(NoWarn);CA1806;CA1711</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Amazon.CDK.Lib" />
+    <PackageReference Include="Constructs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="spa-rewrite.js" LogicalName="spa-rewrite.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GameLens.Infrastructure.Tests" />
+  </ItemGroup>
+
+</Project>

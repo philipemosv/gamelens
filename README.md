@@ -2,7 +2,7 @@
 
 AI-powered summary of what players praise and complain about in Steam reviews. .NET, Angular and AWS.
 
-> Work in progress. Stage 3 of 7: collector, AI themes and web screens running locally.
+> Work in progress. Stage 4 of 7: the report is online at **https://d3bhob97dpzqz6.cloudfront.net**; collection and AI themes still run locally.
 > See [PROJECT.md](PROJECT.md) for the goal, architecture and stages.
 
 ## Build and test
@@ -66,6 +66,29 @@ cd web && nvm use && npm ci && npx ng serve     # http://localhost:4200
 ```
 
 `web/public/data` holds only aggregates and is committed. See [`web/README.md`](web/README.md).
+
+## Infrastructure (AWS CDK, C#)
+
+`src/GameLens.Infrastructure` describes the site: a private S3 bucket behind CloudFront (Origin Access Control,
+security headers, a CloudFront Function for Angular routes) and the role GitHub Actions uses through OIDC.
+Pushes to `main` publish `web/` automatically after CI passes (job `deploy`, environment `production`). See D-037.
+
+The owner deploys infrastructure changes with short-lived credentials, never an access key (Node and the AWS CLI required):
+
+```bash
+aws login --profile gamelens-admin --region us-east-2
+cd src/GameLens.Infrastructure
+export AWS_PROFILE=gamelens-admin CDK_DEFAULT_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)   # must end in 0335; the app refuses any other account
+npx aws-cdk@2.1152.0 diff     # what would change
+npx aws-cdk@2.1152.0 deploy GameLensGitHubOidc GameLensSite
+```
+
+Stacks live in us-east-2: the account's organization policy allows only global services in us-east-1.
+Teardown steps are in D-037.
+
+GitHub side (done once, by hand): environment `production` with a deployment branch rule allowing only `main`,
+and its variables `DEPLOY_ROLE_ARN`, `SITE_BUCKET`, `SITE_DISTRIBUTION_ID` and `SITE_URL` (values from the `GameLensSite` stack outputs; none is secret).
+The branch rule matters: the role trusts the environment, not a branch, so without the rule any branch could deploy.
 
 ## How this project is built
 

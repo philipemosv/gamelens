@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # Collected Steam data (review text is never committed)
 /data/
+
+# CDK synth output
+cdk.out/

@@ -11,7 +11,9 @@ import { RouterLink, RouterOutlet } from '@angular/router';
     <main>
       <router-outlet />
     </main>
-    <footer class="foot">Public Steam data. Not affiliated with Valve.</footer>
+    <footer class="foot">
+      Public Steam data. Not affiliated with Valve. No accounts, cookies or tracking.
+    </footer>
   `,
   styles: `
     :host {

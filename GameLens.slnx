@@ -6,6 +6,7 @@
     <Project Path="src/GameLens.Collector/GameLens.Collector.csproj" />
     <Project Path="src/GameLens.Core/GameLens.Core.csproj" />
     <Project Path="src/GameLens.DeepSeek/GameLens.DeepSeek.csproj" />
+    <Project Path="src/GameLens.Infrastructure/GameLens.Infrastructure.csproj" />
     <Project Path="src/GameLens.Publisher/GameLens.Publisher.csproj" />
     <Project Path="src/GameLens.Publishing/GameLens.Publishing.csproj" />
     <Project Path="src/GameLens.Steam/GameLens.Steam.csproj" />
@@ -14,6 +15,7 @@
     <Project Path="tests/GameLens.Analysis.Tests/GameLens.Analysis.Tests.csproj" />
     <Project Path="tests/GameLens.Collector.Tests/GameLens.Collector.Tests.csproj" />
     <Project Path="tests/GameLens.Core.Tests/GameLens.Core.Tests.csproj" />
+    <Project Path="tests/GameLens.Infrastructure.Tests/GameLens.Infrastructure.Tests.csproj" />
     <Project Path="tests/GameLens.Publishing.Tests/GameLens.Publishing.Tests.csproj" />
     <Project Path="tests/GameLens.Steam.Tests/GameLens.Steam.Tests.csproj" />
   </Folder>

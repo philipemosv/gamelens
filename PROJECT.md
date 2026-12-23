@@ -93,7 +93,8 @@ Open design points (to be settled with the `architect` before the relevant stage
 - **"Max. 5 concurrent" needs a mechanism.** Lambda reserved concurrency can throttle SQS deliveries and push healthy messages to the dead-letter queue; the SQS event source "maximum concurrency" setting is likely the right one. Verify in the docs in stage 5.
 - **Cost estimate:** the original guess was US$ 5 to 7 per month with few visits. It is **not yet sourced**. Build a per-service estimate from official prices before stage 3. Embedding ~2.7 million reviews is the biggest risk; filtering and sampling are mandatory.
 - **Theme writer:** DeepSeek API (`deepseek-flash`) behind `IThemeWriter`, decided in stage 3 (D-023). The model id each response reports is recorded. A Bedrock implementation stays an option.
-- **AWS access for humans:** the account is on the Free plan, where IAM Identity Center needs an irreversible upgrade; stage 3 uses a least-privilege IAM user (D-028). Revisit in stage 4 with GitHub OIDC.
+- **AWS access for humans:** the owner deploys with `aws login` (short-lived console credentials); CI uses GitHub OIDC; the stage 3 IAM user is only for Bedrock (D-028, D-037).
+- **Regions:** the AWS-managed organization allows only global services in us-east-1, so stacks and Lambdas live in the home Region **us-east-2**; Bedrock stays in us-east-1 (D-037).
 
 Stack: .NET 10 (Lambda managed runtime `dotnet10`, available since 2026-01-08), Angular, xUnit v3, GitHub Actions with AWS access through OIDC (no long-lived keys; from stage 4 on).
 

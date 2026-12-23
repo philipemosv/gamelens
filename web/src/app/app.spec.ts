@@ -13,7 +13,7 @@ describe('App', () => {
     await fixture.whenStable();
 
     expect((fixture.nativeElement as HTMLElement).querySelector('footer')?.textContent).toContain(
-      'Public Steam data. Not affiliated with Valve.',
+      'Public Steam data. Not affiliated with Valve. No accounts, cookies or tracking.',
     );
   });
 });

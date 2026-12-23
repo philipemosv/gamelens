@@ -1,0 +1,181 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+using Amazon.CDK;
+using Amazon.CDK.Assertions;
+
+using GameLens.Infrastructure;
+
+namespace GameLens.Infrastructure.Tests;
+
+public sealed class SiteStackTests
+{
+    private static readonly Lazy<Template> Site = new(() =>
+    {
+        var app = new App();
+        return Template.FromStack(new SiteStack(app, "Site", new StackProps { Env = new Amazon.CDK.Environment { Account = "111122223333", Region = "us-east-2" } }));
+    });
+
+    private static Dictionary<string, object> Props(params (string Key, object Value)[] items) => items.ToDictionary(i => i.Key, i => i.Value);
+
+    [Fact]
+    public void Bucket_IsPrivateAndEncrypted()
+    {
+        Site.Value.HasResourceProperties("AWS::S3::Bucket", Props(
+            ("PublicAccessBlockConfiguration", Props(("BlockPublicAcls", true), ("BlockPublicPolicy", true), ("IgnorePublicAcls", true), ("RestrictPublicBuckets", true))),
+            ("BucketEncryption", Match.ObjectLike(Props(("ServerSideEncryptionConfiguration", Match.AnyValue()))))));
+    }
+
+    [Fact]
+    public void BucketPolicy_AllowsOnlyThisDistribution_AndDeniesPlainHttp()
+    {
+        var statements = Statements("AWS::S3::BucketPolicy");
+        var allows = statements.Where(st => st.GetProperty("Effect").GetString() == "Allow").ToList();
+
+        Assert.NotEmpty(allows);
+        Assert.All(allows, st =>
+        {
+            Assert.Equal("cloudfront.amazonaws.com", st.GetProperty("Principal").GetProperty("Service").GetString());
+            var sourceArn = st.GetProperty("Condition").GetProperty("StringEquals").GetProperty("AWS:SourceArn").GetRawText();
+            Assert.Contains("SiteE53D7754", sourceArn, StringComparison.Ordinal);   // the distribution's logical id
+        });
+        Assert.Equal(["s3:GetObject", "s3:ListBucket"], allows.SelectMany(Actions).Order(StringComparer.Ordinal));
+        Assert.Contains(statements, st => st.GetProperty("Effect").GetString() == "Deny"
+            && st.GetProperty("Condition").GetProperty("Bool").GetProperty("aws:SecureTransport").GetString() == "false");
+    }
+
+    [Fact]
+    public void Distribution_RedirectsToHttps_UsesOac_AndRewritesRoutes()
+    {
+        var behavior = Match.ObjectLike(Props(
+            ("ViewerProtocolPolicy", "redirect-to-https"),
+            ("FunctionAssociations", Match.ArrayWith([Match.ObjectLike(Props(("EventType", "viewer-request")))]))));
+        var config = Match.ObjectLike(Props(
+            ("DefaultRootObject", "index.html"),
+            ("Origins", Match.ArrayWith([Match.ObjectLike(Props(("OriginAccessControlId", Match.AnyValue())))])),
+            ("DefaultCacheBehavior", behavior)));
+
+        Site.Value.HasResourceProperties("AWS::CloudFront::Distribution", Props(("DistributionConfig", config)));
+        Site.Value.ResourceCountIs("AWS::CloudFront::OriginAccessControl", 1);
+    }
+
+    [Fact]
+    public void Headers_SendStrictCspAndHsts()
+    {
+        const string Csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            + "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
+
+        Site.Value.HasResourceProperties("AWS::CloudFront::ResponseHeadersPolicy", Props(("ResponseHeadersPolicyConfig", Match.ObjectLike(Props(
+            ("SecurityHeadersConfig", Match.ObjectLike(Props(
+                ("ContentSecurityPolicy", Props(("ContentSecurityPolicy", Csp), ("Override", true))),
+                ("FrameOptions", Props(("FrameOption", "DENY"), ("Override", true))),
+                ("StrictTransportSecurity", Match.ObjectLike(Props(("AccessControlMaxAgeSec", 31_536_000))))))))))));
+    }
+
+    [Fact]
+    public void DeployRole_TrustsOnlyTheProductionEnvironmentOfThisRepo()
+    {
+        Site.Value.HasResourceProperties("AWS::IAM::Role", Props(
+            ("RoleName", "gamelens-github-deploy"),
+            ("MaxSessionDuration", 3600),
+            ("AssumeRolePolicyDocument", Props(("Statement", new object[]
+            {
+                Match.ObjectLike(Props(
+                    ("Action", "sts:AssumeRoleWithWebIdentity"),
+                    ("Principal", Props(("Federated", Match.AnyValue()))),
+                    ("Condition", Props(("StringEquals", Props(
+                        ("token.actions.githubusercontent.com:aud", "sts.amazonaws.com"),
+                        ("token.actions.githubusercontent.com:sub", "repo:philipemosv@19894872/gamelens@1507639964:environment:production"))))))),
+            }), ("Version", "2012-10-17")))));
+    }
+
+    [Fact]
+    public void DeployRole_CanOnlyUploadDeleteDataAndInvalidate()
+    {
+        var granted = Statements("AWS::IAM::Policy")
+            .SelectMany(st => Actions(st).Select(a => $"{a} on {Resource(st)}"))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.Equal(
+        [
+            "cloudfront:CreateInvalidation on distribution/SiteE53D7754",
+            "s3:DeleteObject on SiteBucket397A1860/data/*",
+            "s3:ListBucket on SiteBucket397A1860",
+            "s3:PutObject on SiteBucket397A1860/*",
+        ], granted);
+
+        var role = Single("AWS::IAM::Role").GetProperty("Properties");
+        Assert.False(role.TryGetProperty("ManagedPolicyArns", out _));
+        Assert.False(role.TryGetProperty("Policies", out _));
+    }
+
+    private static JsonElement Single(string type)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(Site.Value.FindResources(type)));
+        return doc.RootElement.EnumerateObject().Single().Value.Clone();
+    }
+
+    private static List<JsonElement> Statements(string type)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(Site.Value.FindResources(type)));
+        return [.. doc.RootElement.EnumerateObject()
+            .SelectMany(p => p.Value.GetProperty("Properties").GetProperty("PolicyDocument").GetProperty("Statement").EnumerateArray())
+            .Select(st => st.Clone())];
+    }
+
+    private static IEnumerable<string> Actions(JsonElement statement) =>
+        statement.GetProperty("Action") is { ValueKind: JsonValueKind.Array } many
+            ? many.EnumerateArray().Select(a => a.GetString()!)
+            : [statement.GetProperty("Action").GetString()!];
+
+    /// <summary>A readable resource: logical ids and suffixes from the CloudFormation intrinsic, no account or partition.</summary>
+    private static string Resource(JsonElement statement)
+    {
+        var raw = statement.GetProperty("Resource").GetRawText();
+        var ids = System.Text.RegularExpressions.Regex.Matches(raw, @"(Site[A-Za-z0-9]+|distribution/|/data/\*|/\*)")
+            .Select(m => m.Value).ToList();
+        return string.Concat(ids);
+    }
+
+    [Theory]
+    [InlineData("/", "/index.html")]
+    [InlineData("/games/814380", "/index.html")]
+    [InlineData("/games/814380/", "/index.html")]
+    [InlineData("/main-NBPFKLKH.js", "/main-NBPFKLKH.js")]
+    [InlineData("/favicon.ico", "/favicon.ico")]
+    [InlineData("/data/reports/814380.json", "/data/reports/814380.json")]
+    [InlineData("/data/reports/missing", "/data/reports/missing")]
+    [InlineData("/media/inter-400.woff2", "/media/inter-400.woff2")]
+    public void RewriteFunction_SendsRoutesToIndex_AndFilesToS3(string uri, string expected)
+    {
+        // Runs the real function file in Node (the CDK library already needs Node).
+        var script = SiteStack.ReadRewriteFunction()
+            + $"\nprocess.stdout.write(handler({{request:{{uri:{JsonSerializer.Serialize(uri)}}}}}).uri);";
+        var start = new ProcessStartInfo("node") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false };
+        using var node = Process.Start(start)!;
+        node.StandardInput.Write(script);
+        node.StandardInput.Close();
+        var output = node.StandardOutput.ReadToEnd();
+        node.WaitForExit();
+
+        Assert.Equal(expected, output);
+    }
+}
+
+public sealed class GitHubOidcStackTests
+{
+    private static readonly string[] StsAudience = ["sts.amazonaws.com"];
+
+    [Fact]
+    public void Provider_TrustsGitHubTokensForSts()
+    {
+        var template = Template.FromStack(new GitHubOidcStack(new App(), "Oidc"));
+
+        template.HasResourceProperties("AWS::IAM::OIDCProvider", new Dictionary<string, object>
+        {
+            ["Url"] = "https://token.actions.githubusercontent.com",
+            ["ClientIdList"] = StsAudience,
+        });
+    }
+}
