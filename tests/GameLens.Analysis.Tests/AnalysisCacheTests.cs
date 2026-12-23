@@ -50,4 +50,15 @@ public sealed class AnalysisCacheTests : IDisposable
 
         Assert.True(reloaded.TryGetEmbedding("c", out _));
     }
+
+    [Fact]
+    public void GetTheme_FromACorruptFile_IsACacheMiss()
+    {
+        var themes = Path.Combine(_dir, "cache", "themes");
+        Directory.CreateDirectory(themes);
+        File.WriteAllText(Path.Combine(themes, "k.json"), "{\"title\":\"Cam");
+        using var cache = new AnalysisCache(_dir);
+
+        Assert.Null(cache.GetTheme("k"));
+    }
 }

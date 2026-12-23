@@ -178,6 +178,13 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public void Truncate_NeverSplitsAnEmoji()
+    {
+        Assert.Equal("ab", ThemeAnalyzer.Truncate("ab😀cd", 3));
+        Assert.Equal("ab😀", ThemeAnalyzer.Truncate("ab😀cd", 4));
+    }
+
+    [Fact]
     public async Task Run_NoSpecificCluster_Fails()
     {
         _writer.AllGeneric = true;

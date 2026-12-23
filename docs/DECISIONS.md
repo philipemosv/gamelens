@@ -198,6 +198,7 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **Embeddings are flushed every 100**, one writer at a time, and a line cut by a crash no longer swallows the next one. A kill loses at most 100 paid vectors.
 - **Copy check ignores apostrophes** (`doesn’t` = `doesn't`); **link check** also catches `t.me/x`, `bit.ly/x` and more TLDs. Cached theme text is re-validated, so stricter rules apply to it too (the Sekiro cache still passed: 0 new calls). Amends D-027.
 - **A 200 response that is not JSON, or a null group, is retried** instead of crashing the run.
+- From the Claude PR review: corrupt cached theme or grouping files are a cache miss; Analyzer reports data and I/O errors without a stack trace; truncation never splits an emoji; the call budget is per run, not analyzer state. **Not adopted:** hashing the prompt text into the cache key. It would re-pay every cached call now and tie the key to whitespace edits; instead, the rule is to bump `theme-v1` / `consolidate-v1` whenever a prompt changes.
 - Startup validation of Analyzer and DeepSeek options; unused SSO packages removed (D-028 uses an IAM user); a theme `id` is documented as not stable across runs.
 
 ### AI mistakes and fixes (stage 3)

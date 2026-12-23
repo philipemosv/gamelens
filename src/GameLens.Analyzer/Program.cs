@@ -170,7 +170,8 @@ try
     return 0;
 }
 catch (Exception ex) when (ex is CostLimitExceededException or ThemeAnalysisException or ThemeWriterException
-    or AmazonBedrockRuntimeException or Amazon.Runtime.AmazonClientException)
+    or AmazonBedrockRuntimeException or Amazon.Runtime.AmazonClientException
+    or InvalidDataException or System.Text.Json.JsonException or IOException)
 {
     await Console.Error.WriteLineAsync($"Failed: {ex.Message}");
     await Console.Error.WriteLineAsync("Nothing written; the previous themes.json (if any) is unchanged. Paid results are cached.");

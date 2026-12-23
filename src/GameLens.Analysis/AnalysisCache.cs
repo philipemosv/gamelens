@@ -110,8 +110,16 @@ public sealed class AnalysisCache : IDisposable
             return default;
         }
 
-        using var stream = File.OpenRead(path);
-        return JsonSerializer.Deserialize(stream, type);
+        // A bad file (cut by a crash, edited by hand) is a cache miss: the result is paid for again.
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return JsonSerializer.Deserialize(stream, type);
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
     }
 
     private static async Task WriteAsync(string directory, string key, byte[] bytes, CancellationToken cancellationToken)

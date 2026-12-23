@@ -119,12 +119,12 @@ public sealed partial class ThemeAnalyzer(
 
         await EmbedMissingAsync(plan.Sample, cache, cancellationToken).ConfigureAwait(false);
 
-        _newThemeCalls = 0;
+        var budget = new CallBudget(options.MaxThemeCallsPerRun);
         var themeCalls = 0;
         var models = new SortedSet<string>(StringComparer.Ordinal);
         async Task<List<AnalysedTheme>> ThemesFor(Polarity polarity, IReadOnlyList<SampledReview> reviews)
         {
-            var (themes, calls) = await FindThemesAsync(gameName, polarity, reviews, cache, models, cancellationToken).ConfigureAwait(false);
+            var (themes, calls) = await FindThemesAsync(gameName, polarity, reviews, cache, models, budget, cancellationToken).ConfigureAwait(false);
             themeCalls += calls;
             return themes;
         }
@@ -194,6 +194,7 @@ public sealed partial class ThemeAnalyzer(
         IReadOnlyList<SampledReview> reviews,
         AnalysisCache cache,
         SortedSet<string> models,
+        CallBudget budget,
         CancellationToken cancellationToken)
     {
         var vectors = reviews.Select(r => cache.TryGetEmbedding(EmbeddingKey(r), out var v)
@@ -233,7 +234,7 @@ public sealed partial class ThemeAnalyzer(
             if (draft is null)
             {
                 calls++;
-                CountNewCall();
+                budget.Take();
                 draft = await writer.DescribeAsync(request, cancellationToken).ConfigureAwait(false);
                 var errors = ThemeValidator.Validate(draft, representatives);
                 if (errors.Count > 0)
@@ -258,7 +259,7 @@ public sealed partial class ThemeAnalyzer(
         }
 
         // 2. Names that describe the same complaint or praise are grouped (one call, cached).
-        var (grouping, called) = await GroupAsync(new ThemeGroupingRequest(gameName, polarity, candidates), cache, cancellationToken).ConfigureAwait(false);
+        var (grouping, called) = await GroupAsync(new ThemeGroupingRequest(gameName, polarity, candidates), cache, budget, cancellationToken).ConfigureAwait(false);
         calls += called;
         if (grouping.Groups.Count > 0 && candidates.Count > 1)
         {
@@ -307,7 +308,7 @@ public sealed partial class ThemeAnalyzer(
         return (themes, calls);
     }
 
-    private async Task<(ThemeGrouping Grouping, int Calls)> GroupAsync(ThemeGroupingRequest request, AnalysisCache cache, CancellationToken cancellationToken)
+    private async Task<(ThemeGrouping Grouping, int Calls)> GroupAsync(ThemeGroupingRequest request, AnalysisCache cache, CallBudget budget, CancellationToken cancellationToken)
     {
         if (request.Themes.Count == 1)
         {
@@ -324,7 +325,7 @@ public sealed partial class ThemeAnalyzer(
         if (grouping is null)
         {
             calls = 1;
-            CountNewCall();
+            budget.Take();
             grouping = await writer.GroupAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
@@ -343,14 +344,18 @@ public sealed partial class ThemeAnalyzer(
         return (grouping, calls);
     }
 
-    private int _newThemeCalls;
-
-    private void CountNewCall()
+    /// <summary>New (uncached) theme calls allowed in one run. Per run, not per analyzer, so the analyzer stays reusable.</summary>
+    private sealed class CallBudget(int max)
     {
-        if (++_newThemeCalls > options.MaxThemeCallsPerRun)
+        private int _used;
+
+        public void Take()
         {
-            throw new CostLimitExceededException(string.Create(CultureInfo.InvariantCulture,
-                $"More than Analyzer:MaxThemeCallsPerRun ({options.MaxThemeCallsPerRun}) new theme calls; stopped before the next one."));
+            if (++_used > max)
+            {
+                throw new CostLimitExceededException(string.Create(CultureInfo.InvariantCulture,
+                    $"More than Analyzer:MaxThemeCallsPerRun ({max}) new theme calls; stopped before the next one."));
+            }
         }
     }
 
@@ -361,7 +366,16 @@ public sealed partial class ThemeAnalyzer(
     /// <summary>About 4 characters per token for English text: an estimate, not the model's tokenizer.</summary>
     internal static int EstimateTokens(string text) => (text.Length + 3) / 4;
 
-    private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max];
+    /// <summary>Cuts at <paramref name="max"/> chars without splitting a surrogate pair (emoji).</summary>
+    internal static string Truncate(string text, int max)
+    {
+        if (text.Length <= max)
+        {
+            return text;
+        }
+
+        return char.IsHighSurrogate(text[max - 1]) ? text[..(max - 1)] : text[..max];
+    }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Embedding {Missing} reviews ({Cached} already cached)")]
     private partial void LogEmbedding(int missing, int cached);
