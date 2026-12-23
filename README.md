@@ -78,7 +78,7 @@ The owner deploys infrastructure changes with short-lived credentials, never an 
 ```bash
 aws login --profile gamelens-admin --region us-east-2
 cd src/GameLens.Infrastructure
-export AWS_PROFILE=gamelens-admin CDK_DEFAULT_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+export AWS_PROFILE=gamelens-admin CDK_DEFAULT_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)   # must end in 0335; the app refuses any other account
 npx aws-cdk@2.1152.0 diff     # what would change
 npx aws-cdk@2.1152.0 deploy GameLensGitHubOidc GameLensSite
 ```

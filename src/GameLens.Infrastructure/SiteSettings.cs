@@ -10,6 +10,12 @@ internal static class SiteSettings
     /// </summary>
     public const string Region = "us-east-2";
 
+    /// <summary>
+    /// The GameLens AWS account. Not a secret (it is in the public deploy logs); pinned so that a
+    /// login to the organization's management account can never receive these stacks (D-037).
+    /// </summary>
+    public const string AccountId = "991265480335";
+
     public const string GitHubOidcHost = "token.actions.githubusercontent.com";
 
     public const string GitHubAudience = "sts.amazonaws.com";
