@@ -35,6 +35,45 @@ public interface IThemeJudge
     Task<MissedTopicsAnswer> FindMissedAsync(JudgeRequest request, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Labels each review with its main theme or none, to measure shares (D-036). Same contract as the
+/// judge's labelling, but a cheaper mode: DeepSeek without thinking.
+/// </summary>
+public interface IThemeClassifier
+{
+    /// <summary>Model and settings: part of the classification cache key.</summary>
+    string ModelKey { get; }
+
+    Task<JudgeAnswer> LabelAsync(JudgeRequest request, CancellationToken cancellationToken);
+}
+
+/// <summary>A candidate theme picked by share: its index in discovery order, how many classified reviews have it as main topic, and the share.</summary>
+public sealed record ClassifiedTheme(int Index, int Reviews, double Share);
+
+public static class ClassifiedShares
+{
+    /// <summary>
+    /// Share = reviews whose main theme is T ÷ all classified reviews, so reviews about none of the
+    /// candidates, or about a dropped one, stay in the denominator. Themes under
+    /// <paramref name="minReviews"/> are noise and dropped; the rest ordered by count (ties: discovery order).
+    /// </summary>
+    public static IReadOnlyList<ClassifiedTheme> Select(int candidates, IReadOnlyList<JudgeLabel> labels, int minReviews, int take)
+    {
+        if (labels.Count == 0)
+        {
+            return [];
+        }
+
+        return [.. Enumerable.Range(0, candidates)
+            .Select(i => (Index: i, Count: labels.Count(l => l.Main == i + 1)))
+            .Where(c => c.Count >= minReviews)
+            .OrderByDescending(c => c.Count)
+            .ThenBy(c => c.Index)
+            .Take(take)
+            .Select(c => new ClassifiedTheme(c.Index, c.Count, Math.Round((double)c.Count / labels.Count, 3, MidpointRounding.AwayFromZero)))];
+    }
+}
+
 public static class JudgeValidator
 {
     public const int MaxMissedTopics = 3;
@@ -189,8 +228,9 @@ public static class EvalReport
         md.Append(c, $"# Theme evaluation: {result.GameName}\n\n");
         md.Append(c, $"- Date: {result.Date:yyyy-MM-dd}\n");
         md.Append(c, $"- Analysis: {result.Analysis.ReviewsAnalyzed:N0} reviews from {result.Analysis.From:yyyy-MM-dd} to {result.Analysis.To:yyyy-MM-dd}; embeddings `{result.Analysis.EmbeddingModel}`, themes `{result.Analysis.ThemeModel}`\n");
-        md.Append(c, $"- Judge: `{result.JudgeModel}` labels a seeded sample of analysed reviews with the main published theme it is about, or none (method: DECISIONS D-035)\n");
-        md.Append("- Limitation: an LLM judging, not human labels. With about 60 reviews per polarity, percentages carry roughly ±12 points.\n");
+        md.Append(c, $"- Judge: `{result.JudgeModel}` with thinking labels a seeded sample of classified reviews with the main published theme, or none (method: DECISIONS D-035, D-036)\n");
+        md.Append("- What this measures: **classifier vs thinking judge, same vendor and prompt**. It shows consistency, not validity: both share the prompt's blind spots. A judge from another vendor is the real check (follow-up).\n");
+        md.Append("- With about 60 reviews per polarity, percentages carry roughly ±12 points.\n");
 
         foreach (var p in result.Polarities)
         {
@@ -203,6 +243,17 @@ public static class EvalReport
             md.Append(c, $"| Cohen's kappa (agreement beyond chance; 0 = chance, 1 = perfect) | {m.Kappa:F2} |\n");
 
             var titles = m.Labels.Select(l => l == EvalMetrics.None ? "none" : p.Themes.First(t => t.Id == l).Title).ToList();
+            md.Append("\nPublished share vs judge's share in this sample (the number users see):\n\n");
+            md.Append("| Theme | Published | Judge |\n|---|---|---|\n");
+            for (var i = 0; i < m.Labels.Count; i++)
+            {
+                var published = m.Labels[i] == EvalMetrics.None
+                    ? 1 - p.Themes.Sum(t => t.Share)
+                    : p.Themes.First(t => t.Id == m.Labels[i]).Share;
+                var judged = m.Count == 0 ? 0 : (double)m.Confusion.Sum(r => r[i]) / m.Count;
+                md.Append(c, $"| {titles[i]} | {published:P0} | {judged:P0} |\n");
+            }
+
             md.Append("\nPer theme (precision: of the reviews the pipeline put here, share the judge agrees with; recall: of the reviews the judge puts here, share the pipeline also did):\n\n");
             md.Append("| Theme | Pipeline | Judge | Precision | Recall |\n|---|---|---|---|---|\n");
             for (var i = 0; i < m.Labels.Count; i++)
@@ -263,7 +314,9 @@ public sealed class EvalOptions
 /// themes.json it belongs to. Theme ids are not stable across runs, so the evaluation refuses
 /// assignments from another run.
 /// </summary>
-public sealed record AssignmentsFile(string ThemesSha256, IReadOnlyDictionary<string, string?> Assignments);
+/// <param name="Assignments">Classified review id → published theme id, or null (none, or a dropped candidate).</param>
+/// <param name="ThemeOrder">Published theme ids in discovery order: the judge numbers themes the same way the classifier did.</param>
+public sealed record AssignmentsFile(string ThemesSha256, IReadOnlyDictionary<string, string?> Assignments, IReadOnlyList<string> ThemeOrder);
 
 /// <summary>Seeded sample → judge labels in batches → metrics and missed topics per polarity. Every judge answer is validated and cached.</summary>
 public sealed class ThemeEvaluator(IThemeJudge judge, EvalOptions options)
@@ -278,6 +331,7 @@ public sealed class ThemeEvaluator(IThemeJudge judge, EvalOptions options)
         AnalysisResult analysis,
         ReviewSample sample,
         IReadOnlyDictionary<string, string?> assignments,
+        IReadOnlyList<string> themeOrder,
         AnalysisCache cache,
         DateOnly date,
         CancellationToken cancellationToken)
@@ -291,9 +345,12 @@ public sealed class ThemeEvaluator(IThemeJudge judge, EvalOptions options)
             (Polarity.Positive, sample.Positive, analysis.Praise),
         })
         {
+            // Same numbering as the classifier (discovery order), not the published share order.
+            var order = themeOrder.ToList();
+            var ordered = themes.OrderBy(t => order.IndexOf(t.Id) is var i and >= 0 ? i : int.MaxValue).ToList();
             var items = EvalSampler.Draw(reviews, assignments, options.ReviewsPerPolarity, options.Seed + (int)polarity);
-            var judgeThemes = themes.Select((t, i) => new JudgeTheme(i + 1, t.Title, t.Summary)).ToList();
-            string IdOf(int number) => number == 0 ? EvalMetrics.None : themes[number - 1].Id;
+            var judgeThemes = ordered.Select((t, i) => new JudgeTheme(i + 1, t.Title, t.Summary)).ToList();
+            string IdOf(int number) => number == 0 ? EvalMetrics.None : ordered[number - 1].Id;
 
             var pairs = new List<(string, string, IReadOnlyList<string>)>();
             foreach (var batch in items.Chunk(options.ReviewsPerCall))

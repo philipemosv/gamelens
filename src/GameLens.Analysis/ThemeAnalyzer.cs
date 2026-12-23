@@ -16,6 +16,20 @@ public sealed class AnalyzerOptions
 
     public int ThemesPerPolarity { get; set; } = 3;
 
+    /// <summary>Specific groups (largest clusters first) the classifier chooses from; the 3 with the highest classified share are published.</summary>
+    public int CandidatesPerPolarity { get; set; } = 5;
+
+    /// <summary>Reviews per polarity labelled by the classifier to measure shares (about ±5 points at 95%).</summary>
+    public int ClassifiedPerPolarity { get; set; } = 300;
+
+    public int ClassifierReviewsPerCall { get; set; } = 20;
+
+    /// <summary>Candidates with fewer classified reviews are noise and not published (about 3% of 300).</summary>
+    public int MinClassifiedReviews { get; set; } = 10;
+
+    /// <summary>Hard cap on new classifier calls, checked before each call.</summary>
+    public int MaxClassifierCallsPerRun { get; set; } = 40;
+
     /// <summary>Reviews closest to the cluster centre sent to the theme writer.</summary>
     public int Representatives { get; set; } = 15;
 
@@ -69,8 +83,9 @@ public sealed record AnalysisPlan(
     int MaxThemeCalls,
     decimal EstimatedUsd);
 
-/// <param name="Assignments">Review id → id of the published theme its cluster belongs to, or null (generic or unpublished). Used by the evaluation.</param>
-public sealed record AnalysisOutcome(AnalysisResult Result, IReadOnlyDictionary<string, string?> Assignments);
+/// <param name="Assignments">Classified review id → published theme id, or null (none, or a dropped candidate). Used by the evaluation.</param>
+/// <param name="ThemeOrder">Published theme ids in discovery order (how the classifier numbered them).</param>
+public sealed record AnalysisOutcome(AnalysisResult Result, IReadOnlyDictionary<string, string?> Assignments, IReadOnlyList<string> ThemeOrder);
 
 public sealed class CostLimitExceededException(string message) : Exception(message);
 
@@ -84,11 +99,18 @@ public sealed class ThemeAnalysisException(string message) : Exception(message);
 public sealed partial class ThemeAnalyzer(
     IEmbeddingClient embeddings,
     IThemeWriter writer,
+    IThemeClassifier classifier,
     AnalyzerOptions options,
     ILogger<ThemeAnalyzer> logger)
 {
     private const string PromptVersion = "theme-v1";
     private const string GroupingPromptVersion = "consolidate-v1";
+    private const string ClassifyPromptVersion = "classify-v1";
+
+    // One classifier call: 20 reviews of ≤1,000 chars plus 5 themes in, 20 short labels out.
+    private const int EstimatedClassifierInputTokens = 6_000;
+    private const int EstimatedClassifierOutputTokens = 600;
+    private const int ClassifierReviewMaxChars = 1_000;
 
     // Rough size of one theme call: ~15 reviews of ≤600 chars plus instructions, and a short answer.
     private const int EstimatedThemeInputTokens = 3_000;
@@ -107,7 +129,13 @@ public sealed partial class ThemeAnalyzer(
         const int groupingCalls = 2;
         var themeCalls = namingCalls + groupingCalls;
 
+        var classifierCalls = new[] { sample.Positive.Count, sample.Negative.Count }
+            .Sum(n => (Math.Min(n, options.ClassifiedPerPolarity) + options.ClassifierReviewsPerCall - 1) / options.ClassifierReviewsPerCall);
+        themeCalls += classifierCalls;
+
         var usd = tokens / 1_000_000m * options.EmbeddingPricePerMillionTokens
+            + attemptsPerCall * classifierCalls * (EstimatedClassifierInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
+                + EstimatedClassifierOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens)
             + attemptsPerCall * namingCalls * (EstimatedThemeInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
                 + EstimatedThemeOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens)
             + attemptsPerCall * groupingCalls * (EstimatedGroupingInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
@@ -126,13 +154,15 @@ public sealed partial class ThemeAnalyzer(
 
         await EmbedMissingAsync(plan.Sample, cache, cancellationToken).ConfigureAwait(false);
 
-        var budget = new CallBudget(options.MaxThemeCallsPerRun);
+        var budget = new CallBudget(options.MaxThemeCallsPerRun, "Analyzer:MaxThemeCallsPerRun");
+        var classifierBudget = new CallBudget(options.MaxClassifierCallsPerRun, "Analyzer:MaxClassifierCallsPerRun");
+        var themeOrder = new List<string>();
         var themeCalls = 0;
         var models = new SortedSet<string>(StringComparer.Ordinal);
         var assignments = new Dictionary<string, string?>(StringComparer.Ordinal);
         async Task<List<AnalysedTheme>> ThemesFor(Polarity polarity, IReadOnlyList<SampledReview> reviews)
         {
-            var (themes, calls) = await FindThemesAsync(gameName, polarity, reviews, cache, models, budget, assignments, cancellationToken).ConfigureAwait(false);
+            var (themes, calls) = await FindThemesAsync(gameName, polarity, reviews, cache, models, budget, classifierBudget, assignments, themeOrder, cancellationToken).ConfigureAwait(false);
             themeCalls += calls;
             return themes;
         }
@@ -150,7 +180,7 @@ public sealed partial class ThemeAnalyzer(
             embeddings.ModelKey,
             string.Join(",", models),
             complaints,
-            praise), assignments);
+            praise), assignments, themeOrder);
     }
 
     private async Task EmbedMissingAsync(ReviewSample sample, AnalysisCache cache, CancellationToken cancellationToken)
@@ -214,7 +244,9 @@ public sealed partial class ThemeAnalyzer(
         AnalysisCache cache,
         SortedSet<string> models,
         CallBudget budget,
+        CallBudget classifierBudget,
         Dictionary<string, string?> assignments,
+        List<string> themeOrder,
         CancellationToken cancellationToken)
     {
         var vectors = reviews.Select(r => cache.TryGetEmbedding(EmbeddingKey(r), out var v)
@@ -232,11 +264,6 @@ public sealed partial class ThemeAnalyzer(
 
         // 1. Every cluster gets a name (cached per cluster).
         var candidates = new List<CandidateTheme>();
-        var candidateMembers = new List<List<int>>();
-        foreach (var review in reviews)
-        {
-            assignments[review.Id] = null;
-        }
 
         var calls = 0;
         foreach (var (index, members) in clusters)
@@ -276,7 +303,6 @@ public sealed partial class ThemeAnalyzer(
             if (draft.Specific)
             {
                 candidates.Add(new CandidateTheme(draft.Title.Trim(), draft.Summary.Trim(), members.Count, representatives));
-                candidateMembers.Add(members);
             }
         }
 
@@ -293,7 +319,7 @@ public sealed partial class ThemeAnalyzer(
             models.Add(grouping.Model);
         }
 
-        // 3. Published themes: specific groups, largest first; ties by first member (deterministic).
+        // 3. Candidates: the largest specific groups, in discovery order (cluster total, ties by first member).
         var groups = grouping.Groups
             .Select(g => (Group: g, Reviews: g.Members.Sum(m => candidates[m].Reviews), First: g.Members.Min()))
             .ToList();
@@ -311,8 +337,8 @@ public sealed partial class ThemeAnalyzer(
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        var themes = new List<AnalysedTheme>();
-        foreach (var (group, size, _) in groups.Where(g => g.Group.Specific).OrderByDescending(g => g.Reviews).ThenBy(g => g.First).Take(options.ThemesPerPolarity))
+        var picked = new List<(string Id, string Title, string Summary)>();
+        foreach (var (group, _, _) in groups.Where(g => g.Group.Specific).OrderByDescending(g => g.Reviews).ThenBy(g => g.First).Take(options.CandidatesPerPolarity))
         {
             var single = group.Members.Count == 1 ? candidates[group.Members[0]] : null;
             var title = single?.Title ?? group.Title!.Trim();
@@ -323,20 +349,78 @@ public sealed partial class ThemeAnalyzer(
                 id = $"{Slug.From(title)}-{n}";
             }
 
-            var share = Math.Round((double)size / reviews.Count, 3, MidpointRounding.AwayFromZero);
-            themes.Add(new AnalysedTheme(id, title, summary, share, size));
-            foreach (var member in group.Members.SelectMany(m => candidateMembers[m]))
-            {
-                assignments[reviews[member].Id] = id;
-            }
+            picked.Add((id, title, summary));
         }
 
-        if (themes.Count == 0)
+        if (picked.Count == 0)
         {
             throw new ThemeAnalysisException($"Every {polarity} theme was judged generic when grouped.");
         }
 
+        // 4. Shares from classification (D-036): a uniform sample of the polarity, every review labelled
+        //    with its main candidate or none. Cluster sizes overstated shares: every review had a cluster.
+        var classified = SampleForClassification(reviews, polarity);
+        var judgeThemes = picked.Select((t, i) => new JudgeTheme(i + 1, t.Title, t.Summary)).ToList();
+        var labels = new List<JudgeLabel>();
+        foreach (var batch in classified.Chunk(options.ClassifierReviewsPerCall))
+        {
+            var request = new JudgeRequest(gameName, polarity, judgeThemes, [.. batch.Select(r => Truncate(r.Text, ClassifierReviewMaxChars))]);
+            var answer = await ClassifyAsync(request, cache, classifierBudget, cancellationToken).ConfigureAwait(false);
+            models.Add(answer.Model);
+            labels.AddRange(answer.Labels);
+        }
+
+        var selected = ClassifiedShares.Select(picked.Count, labels, options.MinClassifiedReviews, options.ThemesPerPolarity);
+        if (selected.Count == 0)
+        {
+            throw new ThemeAnalysisException(
+                $"No {polarity} candidate is the main topic of at least {options.MinClassifiedReviews} of {labels.Count} classified reviews.");
+        }
+
+        var themes = selected.Select(c => new AnalysedTheme(picked[c.Index].Id, picked[c.Index].Title, picked[c.Index].Summary, c.Share, c.Reviews)).ToList();
+        themeOrder.AddRange(selected.OrderBy(c => c.Index).Select(c => picked[c.Index].Id));
+        var published = selected.Select(c => c.Index + 1).ToHashSet();
+        for (var i = 0; i < classified.Count; i++)
+        {
+            assignments[classified[i].Id] = published.Contains(labels[i].Main) ? picked[labels[i].Main - 1].Id : null;
+        }
+
+        var none = labels.Count(l => l.Main == 0);
+        LogClassified(polarity, labels.Count, none, picked.Count - selected.Count);
         return (themes, calls);
+    }
+
+    /// <summary>Seeded uniform sample of the whole polarity (generic and dropped clusters included), in id order.</summary>
+    private List<SampledReview> SampleForClassification(IReadOnlyList<SampledReview> reviews, Polarity polarity)
+    {
+        var random = new Random(options.Seed + 1000 + (int)polarity);
+        return [.. reviews.OrderBy(r => r.Id, StringComparer.Ordinal).OrderBy(_ => random.Next())
+            .Take(options.ClassifiedPerPolarity).OrderBy(r => r.Id, StringComparer.Ordinal)];
+    }
+
+    private async Task<JudgeAnswer> ClassifyAsync(JudgeRequest request, AnalysisCache cache, CallBudget budget, CancellationToken cancellationToken)
+    {
+        var key = AnalysisCache.Key(
+        [
+            ClassifyPromptVersion, classifier.ModelKey, request.GameName, request.Polarity.ToString(),
+            .. request.Themes.SelectMany(t => new[] { t.Title, t.Summary }), "\u001e", .. request.Reviews,
+        ]);
+        var answer = cache.GetEval(key, AnalysisJson.Context.JudgeAnswer);
+        if (answer is not null && JudgeValidator.Validate(answer, request).Count == 0)
+        {
+            return answer;
+        }
+
+        budget.Take();
+        answer = await classifier.LabelAsync(request, cancellationToken).ConfigureAwait(false);
+        var errors = JudgeValidator.Validate(answer, request);
+        if (errors.Count > 0)
+        {
+            throw new ThemeAnalysisException($"Classifier answer rejected ({request.Polarity}): {string.Join("; ", errors)}.");
+        }
+
+        await cache.SaveEvalAsync(key, answer, AnalysisJson.Context.JudgeAnswer, cancellationToken).ConfigureAwait(false);
+        return answer;
     }
 
     private async Task<(ThemeGrouping Grouping, int Calls)> GroupAsync(ThemeGroupingRequest request, AnalysisCache cache, CallBudget budget, CancellationToken cancellationToken)
@@ -376,7 +460,7 @@ public sealed partial class ThemeAnalyzer(
     }
 
     /// <summary>New (uncached) theme calls allowed in one run. Per run, not per analyzer, so the analyzer stays reusable.</summary>
-    private sealed class CallBudget(int max)
+    private sealed class CallBudget(int max, string setting)
     {
         private int _used;
 
@@ -385,7 +469,7 @@ public sealed partial class ThemeAnalyzer(
             if (++_used > max)
             {
                 throw new CostLimitExceededException(string.Create(CultureInfo.InvariantCulture,
-                    $"More than Analyzer:MaxThemeCallsPerRun ({max}) new theme calls; stopped before the next one."));
+                    $"More than {setting} ({max}) new calls; stopped before the next one."));
             }
         }
     }
@@ -422,6 +506,9 @@ public sealed partial class ThemeAnalyzer(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Polarity} dropped as generic when grouped: {Names} ({Size} reviews)")]
     private partial void LogDropped(Polarity polarity, string names, int size);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Polarity} classified {Count} reviews: {None} about none of the candidates; {Dropped} candidates dropped")]
+    private partial void LogClassified(Polarity polarity, int count, int none, int dropped);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Themes: {Complaints} complaints, {Praise} praise; {Calls} new theme calls")]
     private partial void LogDone(int complaints, int praise, int calls);

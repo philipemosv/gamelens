@@ -26,23 +26,33 @@ public class DeepSeekThemeJudgeTests
     }
 
     [Fact]
-    public void InterpretLabels_ReordersByReviewNumber()
+    public void InterpretLabels_ReadsLabelsByReviewNumber()
     {
         var (answer, _) = DeepSeekThemeJudge.InterpretLabels(Completion(
             """{"labels":[{"review":3,"main":2,"also":[1]},{"review":1,"main":1,"also":[]},{"review":2,"main":0,"also":[]}]}"""), Request);
 
-        Assert.Equal([1, 0, 2], answer!.Labels.Select(l => l.Main));
-        Assert.Equal([1], answer.Labels[2].Also);
+        Assert.Equal(2, answer!.Labels[3].Main);
+        Assert.Equal([1], answer.Labels[3].Also);
+        Assert.Equal(0, answer.Labels[2].Main);
     }
 
     [Fact]
-    public void InterpretLabels_MissingOrRepeatedReviewNumber_IsRejected()
+    public void InterpretLabels_RepeatedReviewNumber_IsRejected()
     {
-        var (missing, problem) = DeepSeekThemeJudge.InterpretLabels(Completion(
+        var (answer, problem) = DeepSeekThemeJudge.InterpretLabels(Completion(
             """{"labels":[{"review":1,"main":1},{"review":1,"main":0},{"review":3,"main":2}]}"""), Request);
 
-        Assert.Null(missing);
-        Assert.Contains("1..n", problem, StringComparison.Ordinal);
+        Assert.Null(answer);
+        Assert.Contains("repeated [1]", problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void InterpretLabels_MissingReview_IsAPartialAnswer()
+    {
+        var (answer, _) = DeepSeekThemeJudge.InterpretLabels(Completion(
+            """{"labels":[{"review":1,"main":1},{"review":2,"main":0}]}"""), Request);
+
+        Assert.Equal([1, 2], answer!.Labels.Keys.Order());
     }
 
     [Fact]
@@ -62,5 +72,52 @@ public class DeepSeekThemeJudgeTests
 
         Assert.Equal("Performance", answer!.Topics.Single().Title);
         Assert.Equal([1, 3], answer.Topics[0].Reviews);
+    }
+
+    [Fact]
+    public void ClassifierRequest_HasThinkingOff_AndItsOwnCacheKey()
+    {
+        var options = new DeepSeekOptions();
+        var request = DeepSeekThemeJudge.BuildLabelRequest(Request, options, thinking: false);
+        using var http = new HttpClient();
+
+        Assert.Equal("disabled", request.Thinking.Type);
+        Assert.Equal(2000, request.MaxTokens);
+        Assert.NotEqual(new DeepSeekThemeJudge(http, options, TimeProvider.System).ModelKey, new DeepSeekThemeClassifier(http, options, TimeProvider.System).ModelKey);
+    }
+
+    [Fact]
+    public async Task Label_SkippedReview_IsAskedAgainAlone()
+    {
+        var handler = new QueueHandler(
+            """{"labels":[{"review":1,"main":1},{"review":2,"main":0}]}""",
+            """{"labels":[{"review":1,"main":2,"also":[1]}]}""");
+        var options = new DeepSeekOptions { ApiKey = "k", RetryBaseDelay = TimeSpan.Zero };
+        using var http = new HttpClient(handler) { BaseAddress = options.BaseAddress };
+        var classifier = new DeepSeekThemeClassifier(http, options, TimeProvider.System);
+
+        var answer = await classifier.LabelAsync(Request, TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 0, 2], answer.Labels.Select(l => l.Main));
+        Assert.Contains("boss is unfair", handler.Bodies[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("camera is bad", handler.Bodies[1], StringComparison.Ordinal);
+    }
+
+    private sealed class QueueHandler(params string[] contents) : HttpMessageHandler
+    {
+        private readonly Queue<string> _contents = new(contents);
+
+        public List<string> Bodies { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Bodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
+            var body = JsonSerializer.Serialize(new
+            {
+                model = "deepseek-v4.1-flash",
+                choices = new[] { new { index = 0, message = new { role = "assistant", content = _contents.Dequeue() }, finish_reason = "stop" } },
+            });
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+        }
     }
 }

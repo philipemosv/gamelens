@@ -34,6 +34,9 @@ public sealed class DeepSeekOptions
     /// <summary>The judge thinks before answering; reasoning tokens count against this limit and are billed as output.</summary>
     public int JudgeMaxTokens { get; set; } = 8000;
 
+    /// <summary>20 short labels; no thinking.</summary>
+    public int ClassifierMaxTokens { get; set; } = 2000;
+
     public int MaxAttempts { get; set; } = 3;
 
     /// <summary>Wait before the 2nd attempt; doubles each time.</summary>

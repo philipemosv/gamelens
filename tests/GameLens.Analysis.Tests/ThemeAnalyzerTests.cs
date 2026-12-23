@@ -12,6 +12,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "gamelens-analyzer-" + Guid.NewGuid().ToString("N"));
     private readonly FakeEmbeddings _embeddings = new();
     private readonly FakeWriter _writer = new();
+    private readonly FakeClassifier _classifier = new();
     private readonly AnalyzerOptions _options = new() { Clusters = 4, ThemesPerPolarity = 3, Seed = 5, EmbeddingRequestsPerSecond = 10_000, EmbeddingConcurrency = 4 };
 
     public void Dispose()
@@ -35,7 +36,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
         return new ReviewSample(new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 15), 12, 100, 100, positive, negative);
     }
 
-    private ThemeAnalyzer Analyzer() => new(_embeddings, _writer, _options, NullLogger<ThemeAnalyzer>.Instance);
+    private ThemeAnalyzer Analyzer() => new(_embeddings, _writer, _classifier, _options, NullLogger<ThemeAnalyzer>.Instance);
 
     private async Task<Core.Analysis.AnalysisResult> RunAsync()
     {
@@ -68,13 +69,15 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     public async Task Run_Again_ReusesEveryPaidResult()
     {
         await RunAsync();
-        var (embedCalls, themeCalls) = (_embeddings.Calls, _writer.Calls);
+        var (embedCalls, themeCalls, classifierCalls) = (_embeddings.Calls, _writer.Calls, _classifier.Calls);
 
         await RunAsync();
 
         Assert.Equal(200, embedCalls);
         Assert.Equal(embedCalls, _embeddings.Calls);
         Assert.Equal(themeCalls, _writer.Calls);
+        Assert.True(classifierCalls > 0);
+        Assert.Equal(classifierCalls, _classifier.Calls);
     }
 
     [Fact]
@@ -86,6 +89,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
 
         Assert.Equal(0, _embeddings.Calls);
         Assert.Equal(0, _writer.Calls);
+        Assert.Equal(0, _classifier.Calls);
     }
 
     [Fact]
@@ -198,6 +202,56 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_SharesComeFromClassification_NotClusterSizes()
+    {
+        _classifier.NoneForEvery = 2;   // the classifier says half of topic 1's reviews are about none
+
+        var result = await RunAsync();
+
+        Assert.Equal(0.15, result.Complaints.Single(t => t.Title == "Topic 1").Share);   // 15 of 100, cluster had 30
+        Assert.Equal("Topic 2", result.Complaints[0].Title);                              // re-ordered by classified share
+    }
+
+    [Fact]
+    public async Task Run_CandidateUnderTheMinimum_IsDroppedButStaysInTheDenominator()
+    {
+        _options.MinClassifiedReviews = 15;   // topic 3 has 10 classified reviews
+
+        var cache = new AnalysisCache(_dir);
+        var analyzer = Analyzer();
+        var sample = Sample();
+        var outcome = await analyzer.RunAsync("Sekiro", analyzer.Plan(sample, cache), cache, TestContext.Current.CancellationToken);
+
+        Assert.Equal([0.3, 0.2], outcome.Result.Complaints.Select(t => t.Share));
+        Assert.All(sample.Negative.Where(r => TopicOf(r.Text) == 3), r => Assert.Null(outcome.Assignments[r.Id]));
+    }
+
+    [Fact]
+    public async Task Run_ClassifiesAUniformSampleIncludingGenericReviews()
+    {
+        _options.ClassifiedPerPolarity = 50;
+
+        var cache = new AnalysisCache(_dir);
+        var analyzer = Analyzer();
+        var sample = Sample();
+        var outcome = await analyzer.RunAsync("Sekiro", analyzer.Plan(sample, cache), cache, TestContext.Current.CancellationToken);
+
+        var classifiedNegative = sample.Negative.Where(r => outcome.Assignments.ContainsKey(r.Id)).ToList();
+        Assert.Equal(50, classifiedNegative.Count);
+        Assert.Contains(classifiedNegative, r => TopicOf(r.Text) == 0);   // generic reviews are in the sample
+    }
+
+    [Fact]
+    public async Task Run_MoreClassifierCallsThanTheCap_StopsBeforeTheNextCall()
+    {
+        _options.MaxClassifierCallsPerRun = 2;
+
+        await Assert.ThrowsAsync<CostLimitExceededException>(RunAsync);
+
+        Assert.Equal(2, _classifier.Calls);
+    }
+
+    [Fact]
     public async Task Run_NoSpecificCluster_Fails()
     {
         _writer.AllGeneric = true;
@@ -243,6 +297,36 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
                 return vector;
             })];
             return Task.FromResult(vectors);
+        }
+    }
+
+    /// <summary>Labels a review with the candidate whose title names its topic ("Topic 2", "Topics 1 and 2"), else none.</summary>
+    private sealed class FakeClassifier : IThemeClassifier
+    {
+        private int _seen;
+
+        public int Calls { get; private set; }
+
+        /// <summary>When set, every n-th review of topic 1 is labelled none.</summary>
+        public int? NoneForEvery { get; set; }
+
+        public string ModelKey => "fake-classifier";
+
+        public Task<JudgeAnswer> LabelAsync(JudgeRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            var labels = request.Reviews.Select(review =>
+            {
+                var topic = TopicOf(review);
+                if (topic == 1 && NoneForEvery is { } every && ++_seen % every == 0)
+                {
+                    return new JudgeLabel(0, []);
+                }
+
+                var theme = request.Themes.FirstOrDefault(t => Regex.Matches(t.Title, @"\d+").Any(m => m.Value == topic.ToString(CultureInfo.InvariantCulture)));
+                return new JudgeLabel(theme?.Number ?? 0, []);
+            }).ToList();
+            return Task.FromResult(new JudgeAnswer(labels, "fake-model-1"));
         }
     }
 

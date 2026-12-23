@@ -44,7 +44,9 @@ builder.Services.AddOptions<AnalyzerOptions>()
     .Validate(o => o.MinPerPolarity >= o.Clusters * 10, "Analyzer:MinPerPolarity must be at least 10 reviews per cluster.")
     .Validate(o => o.MaxPerPolarity >= o.MinPerPolarity, "Analyzer:MaxPerPolarity must be >= MinPerPolarity.")
     .Validate(o => o.EmbeddingRequestsPerSecond > 0 && o.EmbeddingConcurrency >= 1, "Analyzer:EmbeddingRequestsPerSecond must be > 0 and EmbeddingConcurrency >= 1.")
-    .Validate(o => o.MaxThemeCallsPerRun >= 1, "Analyzer:MaxThemeCallsPerRun must be >= 1.")
+    .Validate(o => o.MaxThemeCallsPerRun >= 1 && o.MaxClassifierCallsPerRun >= 1, "Analyzer call caps must be >= 1.")
+    .Validate(o => o.CandidatesPerPolarity >= o.ThemesPerPolarity && o.ClassifiedPerPolarity >= 50 && o.ClassifierReviewsPerCall is >= 1 and <= 50 && o.MinClassifiedReviews >= 1,
+        "Analyzer classification options out of range.")
     .ValidateOnStart();
 builder.Services.AddOptions<DeepSeekOptions>().Bind(builder.Configuration.GetSection(DeepSeekOptions.SectionName))
     .Validate(o => o.MaxAttempts is >= 1 and <= 5, "DeepSeek:MaxAttempts must be between 1 and 5.")
@@ -85,6 +87,11 @@ builder.Services.AddSingleton<IEmbeddingClient>(_ =>
         "Titan" => new TitanEmbeddingClient(runtime),
         _ => throw new OptionsValidationException("Embeddings", typeof(IEmbeddingClient), [$"Embeddings:Provider must be Cohere or Titan, not '{provider}'."]),
     };
+});
+builder.Services.AddHttpClient<IThemeClassifier, DeepSeekThemeClassifier>((sp, http) =>
+{
+    http.BaseAddress = sp.GetRequiredService<DeepSeekOptions>().BaseAddress;
+    http.Timeout = TimeSpan.FromSeconds(120);
 });
 builder.Services.AddSingleton<ThemeAnalyzer>();
 builder.Services.AddOptions<EvalOptions>().Bind(builder.Configuration.GetSection(EvalOptions.SectionName))
@@ -166,7 +173,7 @@ Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"""
       eligible reviews: {sample.EligiblePositive:N0} positive, {sample.EligibleNegative:N0} negative
       sample:           {sample.Positive.Count:N0} positive, {sample.Negative.Count:N0} negative
       to embed:         {plan.ReviewsToEmbed:N0} reviews, ~{plan.EmbeddingTokens:N0} tokens (rest cached)
-      theme calls:      up to {plan.MaxThemeCalls} (cap {options.MaxThemeCallsPerRun} new; each retried up to {attempts}x on a bad answer)
+      LLM calls:        up to {plan.MaxThemeCalls} naming, grouping and classifying (caps {options.MaxThemeCallsPerRun} + {options.MaxClassifierCallsPerRun} new; each retried up to {attempts}x on a bad answer)
       estimated cost:   ~US$ {plan.EstimatedUsd} (worst case, every call retried; cached results cost nothing)
     """));
 
@@ -178,14 +185,14 @@ if (dryRun)
 
 try
 {
-    var (result, assignments) = await analyzer.RunAsync(game.Name, plan, cache, cancellation.Token);
+    var (result, assignments, themeOrder) = await analyzer.RunAsync(game.Name, plan, cache, cancellation.Token);
 
     // Written only after everything succeeded: a failed run keeps the previous files.
     var path = themesPath;
     var themesBytes = AnalysisJson.Serialize(result);
     await File.WriteAllBytesAsync(path + ".tmp", themesBytes, cancellation.Token);
     await File.WriteAllBytesAsync(assignmentsPath + ".tmp",
-        AnalysisJson.Serialize(new AssignmentsFile(AnalysisJson.Sha256(themesBytes), assignments)), cancellation.Token);
+        AnalysisJson.Serialize(new AssignmentsFile(AnalysisJson.Sha256(themesBytes), assignments, themeOrder)), cancellation.Token);
     File.Move(path + ".tmp", path, overwrite: true);
     File.Move(assignmentsPath + ".tmp", assignmentsPath, overwrite: true);
 
@@ -251,7 +258,7 @@ async Task<int> EvaluateAsync()
 
     try
     {
-        var result = await evaluator.RunAsync(game.Name, analysis, sample, assignmentsFile.Assignments, cache,
+        var result = await evaluator.RunAsync(game.Name, analysis, sample, assignmentsFile.Assignments, assignmentsFile.ThemeOrder, cache,
             DateOnly.FromDateTime(DateTime.UtcNow), cancellation.Token);
         var outDirectory = builder.Configuration["EvalDirectory"] ?? Path.Combine("docs", "eval");
         Directory.CreateDirectory(outDirectory);

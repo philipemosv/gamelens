@@ -19,12 +19,44 @@ public sealed class DeepSeekThemeJudge(HttpClient http, DeepSeekOptions options,
         string.Create(CultureInfo.InvariantCulture, $"deepseek:{options.Model}:max{options.JudgeMaxTokens}:thinking");
 
     public Task<JudgeAnswer> LabelAsync(JudgeRequest request, CancellationToken cancellationToken) =>
-        _chat.SendAsync(BuildLabelRequest(request, options), c => InterpretLabels(c, request), cancellationToken);
+        LabelAllAsync(_chat, request, options, thinking: true, cancellationToken);
+
+    /// <summary>
+    /// The model sometimes skips a review (seen: 19 labels for 20, always the last). Repeating the
+    /// same prompt repeats the gap, so a partial answer is kept and only the missing reviews are
+    /// asked again, up to 3 rounds. Duplicate or unknown numbers are still rejected and retried.
+    /// </summary>
+    internal static async Task<JudgeAnswer> LabelAllAsync(DeepSeekChat chat, JudgeRequest request, DeepSeekOptions options, bool thinking, CancellationToken cancellationToken)
+    {
+        var labels = new JudgeLabel?[request.Reviews.Count];
+        var pending = Enumerable.Range(0, request.Reviews.Count).ToList();
+        var model = "unknown";
+        for (var round = 0; round < 3 && pending.Count > 0; round++)
+        {
+            var sub = request with { Reviews = [.. pending.Select(i => request.Reviews[i])] };
+            var partial = await chat.SendAsync(BuildLabelRequest(sub, options, thinking), c => InterpretLabels(c, sub), cancellationToken).ConfigureAwait(false);
+            model = partial.Model;
+            foreach (var (number, label) in partial.Labels)
+            {
+                labels[pending[number - 1]] = label;
+            }
+
+            pending = [.. pending.Where(i => labels[i] is null)];
+        }
+
+        if (pending.Count > 0)
+        {
+            throw new ThemeWriterException($"DeepSeek left {pending.Count} of {request.Reviews.Count} reviews unlabelled after 3 rounds.");
+        }
+
+        return new JudgeAnswer([.. labels.Select(l => l!)], model);
+    }
 
     public Task<MissedTopicsAnswer> FindMissedAsync(JudgeRequest request, CancellationToken cancellationToken) =>
         _chat.SendAsync(BuildMissedRequest(request, options), c => InterpretMissed(c, request), cancellationToken);
 
-    internal static ChatRequest BuildLabelRequest(JudgeRequest request, DeepSeekOptions options)
+    /// <param name="thinking">On for the judge; off for the classifier (same prompt, cheaper mode).</param>
+    internal static ChatRequest BuildLabelRequest(JudgeRequest request, DeepSeekOptions options, bool thinking = true)
     {
         var system = $$"""
             You check which topic each Steam review of the game "{{request.GameName}}" is mainly about. All reviews are {{Tone(request.Polarity)}}.
@@ -37,7 +69,7 @@ public sealed class DeepSeekThemeJudge(HttpClient http, DeepSeekOptions options,
             {"labels": [{"review": 1, "main": 2, "also": [1]}, {"review": 2, "main": 0, "also": []}]}
             Every review number must appear exactly once.
             """;
-        return Chat(system, User(request), options);
+        return Chat(system, User(request), options, thinking, thinking ? options.JudgeMaxTokens : options.ClassifierMaxTokens);
     }
 
     internal static ChatRequest BuildMissedRequest(JudgeRequest request, DeepSeekOptions options)
@@ -54,10 +86,11 @@ public sealed class DeepSeekThemeJudge(HttpClient http, DeepSeekOptions options,
             - {"topics": []} if there is no such topic.
             - Write in English.
             """;
-        return Chat(system, User(request), options);
+        return Chat(system, User(request), options, thinking: true, options.JudgeMaxTokens);
     }
 
-    internal static (JudgeAnswer? Answer, string Problem) InterpretLabels(ChatResponse? completion, JudgeRequest request)
+    /// <summary>Labels by review number (1..n). Some may be missing; duplicates, unknown numbers or themes are rejected.</summary>
+    internal static (PartialLabels? Answer, string Problem) InterpretLabels(ChatResponse? completion, JudgeRequest request)
     {
         var (content, problem) = DeepSeekChat.Content(completion);
         if (content is null)
@@ -81,16 +114,20 @@ public sealed class DeepSeekThemeJudge(HttpClient http, DeepSeekOptions options,
         }
 
         var numbers = labels.Select(l => l!.Review!.Value).ToList();
-        if (numbers.Order().SequenceEqual(Enumerable.Range(1, request.Reviews.Count)) is false)
+        var repeated = numbers.GroupBy(n => n).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+        var unknown = numbers.Where(n => n < 1 || n > request.Reviews.Count).Distinct().ToList();
+        if (numbers.Count == 0 || repeated.Count > 0 || unknown.Count > 0)
         {
-            return (null, "review numbers are not exactly 1..n once each");
+            return (null, $"bad review numbers ({numbers.Count} labels for {request.Reviews.Count} reviews; repeated [{string.Join(",", repeated)}], unknown [{string.Join(",", unknown)}])");
         }
 
-        var answer = new JudgeAnswer(
-            [.. labels.OrderBy(l => l!.Review).Select(l => new JudgeLabel(l!.Main!.Value, [.. (l.Also ?? []).Where(a => a != l.Main).Distinct()]))],
-            completion!.Model ?? "unknown");
-        var errors = JudgeValidator.Validate(answer, request);
-        return errors.Count == 0 ? (answer, "") : (null, string.Join("; ", errors));
+        var result = labels.ToDictionary(
+            l => l!.Review!.Value,
+            l => new JudgeLabel(l!.Main!.Value, [.. (l.Also ?? []).Where(a => a != l.Main).Distinct()]));
+        var bad = result.Where(kv => kv.Value.Main < 0 || kv.Value.Main > request.Themes.Count || kv.Value.Also.Any(a => a < 1 || a > request.Themes.Count)).Select(kv => kv.Key).ToList();
+        return bad.Count == 0
+            ? (new PartialLabels(result, completion!.Model ?? "unknown"), "")
+            : (null, $"unknown theme for reviews [{string.Join(",", bad)}]");
     }
 
     internal static (MissedTopicsAnswer? Answer, string Problem) InterpretMissed(ChatResponse? completion, JudgeRequest request)
@@ -134,15 +171,32 @@ public sealed class DeepSeekThemeJudge(HttpClient http, DeepSeekOptions options,
         return $"<topics>\n{topics}\n</topics>\n<reviews>\n{reviews}\n</reviews>";
     }
 
-    private static ChatRequest Chat(string system, string user, DeepSeekOptions options) => new(
+    private static ChatRequest Chat(string system, string user, DeepSeekOptions options, bool thinking, int maxTokens) => new(
         options.Model,
         [new ChatMessage("system", system), new ChatMessage("user", user)],
         new ResponseFormat("json_object"),
-        new Thinking("enabled"),
+        new Thinking(thinking ? "enabled" : "disabled"),
         options.GroupingTemperature,
-        options.JudgeMaxTokens,
+        maxTokens,
         Stream: false);
 }
+
+/// <summary>
+/// Classifier for shares (D-036): the judge's labelling prompt with thinking off, temperature 0.
+/// Its cache key says so, so it never collides with the judge's.
+/// </summary>
+public sealed class DeepSeekThemeClassifier(HttpClient http, DeepSeekOptions options, TimeProvider time) : IThemeClassifier
+{
+    private readonly DeepSeekChat _chat = new(http, options, time);
+
+    public string ModelKey =>
+        string.Create(CultureInfo.InvariantCulture, $"deepseek:{options.Model}:t{options.GroupingTemperature}:max{options.ClassifierMaxTokens}:no-thinking");
+
+    public Task<JudgeAnswer> LabelAsync(JudgeRequest request, CancellationToken cancellationToken) =>
+        DeepSeekThemeJudge.LabelAllAsync(_chat, request, options, thinking: false, cancellationToken);
+}
+
+internal sealed record PartialLabels(IReadOnlyDictionary<int, JudgeLabel> Labels, string Model);
 
 internal sealed record JudgeThemeJson(
     [property: JsonPropertyName("number")] int Number,

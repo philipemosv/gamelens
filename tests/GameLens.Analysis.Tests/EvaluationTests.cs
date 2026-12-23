@@ -18,6 +18,33 @@ public sealed class EvaluationTests : IDisposable
 
     private static readonly IReadOnlyList<string> NoAlso = [];
 
+    private static readonly IReadOnlyList<string> ThemeOrder = ["camera", "combat"];
+
+    private static JudgeLabel L(int main) => new(main, []);
+
+    [Fact]
+    public void Shares_KeepNoneAndDroppedThemesInTheDenominator()
+    {
+        // 10 reviews: 5 about theme 1, 2 about theme 2 (under the minimum of 3), 3 about none.
+        JudgeLabel[] labels = [L(1), L(1), L(1), L(1), L(1), L(2), L(2), L(0), L(0), L(0)];
+
+        var selected = ClassifiedShares.Select(2, labels, minReviews: 3, take: 3);
+
+        Assert.Equal(0, selected.Single().Index);
+        Assert.Equal(0.5, selected.Single().Share);    // 5 of 10, not 5 of 7
+    }
+
+    [Fact]
+    public void Shares_OrderByCount_TiesByDiscoveryOrder()
+    {
+        JudgeLabel[] labels = [L(2), L(2), L(3), L(3), L(1)];
+
+        var selected = ClassifiedShares.Select(3, labels, minReviews: 1, take: 2);
+
+        Assert.Equal([1, 2], selected.Select(s => s.Index));
+    }
+
+
     [Fact]
     public void Kappa_MatchesTheTextbookExample()
     {
@@ -110,9 +137,9 @@ public sealed class EvaluationTests : IDisposable
         var (sample, assignments) = Data();
         using var cache = new AnalysisCache(_dir);
 
-        var result = await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
+        var result = await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, ThemeOrder, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
         var calls = judge.Calls;
-        await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
+        await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, ThemeOrder, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
 
         Assert.Equal(8, calls);                         // 3 label batches + 1 missed, per polarity
         Assert.Equal(evaluator.PlannedCalls, calls);
@@ -129,7 +156,7 @@ public sealed class EvaluationTests : IDisposable
         using var cache = new AnalysisCache(_dir);
 
         await Assert.ThrowsAsync<CostLimitExceededException>(() =>
-            evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken));
+            evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, ThemeOrder, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken));
         Assert.Equal(2, judge.Calls);
     }
 
@@ -139,7 +166,7 @@ public sealed class EvaluationTests : IDisposable
         var evaluator = new ThemeEvaluator(new FakeJudge(), new EvalOptions { ReviewsPerPolarity = 30, ReviewsPerCall = 10 });
         var (sample, assignments) = Data();
         using var cache = new AnalysisCache(_dir);
-        var result = await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
+        var result = await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, ThemeOrder, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
 
         var markdown = EvalReport.ToMarkdown(result);
 
