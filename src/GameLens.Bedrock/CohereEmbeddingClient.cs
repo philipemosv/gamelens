@@ -81,10 +81,9 @@ public sealed class CohereEmbeddingClient(
         var type = root.TryGetProperty("response_type", out var t) ? t.GetString() : null;
         var vectors = type switch
         {
-            "embeddings_floats" => embeddings,
-            "embeddings_by_type" when embeddings.TryGetProperty("float", out var floats) => floats,
-            _ when embeddings.ValueKind == JsonValueKind.Array => embeddings,
-            _ when embeddings.ValueKind == JsonValueKind.Object && embeddings.TryGetProperty("float", out var floats) => floats,
+            "embeddings_floats" when embeddings.ValueKind == JsonValueKind.Array => embeddings,
+            "embeddings_by_type" when embeddings.ValueKind == JsonValueKind.Object && embeddings.TryGetProperty("float", out var floats) => floats,
+            "embeddings_floats" or "embeddings_by_type" => throw new InvalidDataException($"Cohere response_type '{type}' with an unexpected embeddings shape."),
             _ => throw new InvalidDataException($"Unknown Cohere response_type '{type}'."),
         };
 

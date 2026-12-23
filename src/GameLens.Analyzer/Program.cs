@@ -175,7 +175,7 @@ Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"""
       eligible reviews: {sample.EligiblePositive:N0} positive, {sample.EligibleNegative:N0} negative
       sample:           {sample.Positive.Count:N0} positive, {sample.Negative.Count:N0} negative
       to embed:         {plan.ReviewsToEmbed:N0} reviews, ~{plan.EmbeddingTokens:N0} tokens (rest cached)
-      LLM calls:        up to {plan.MaxThemeCalls} naming, grouping and classifying (caps {options.MaxThemeCallsPerRun} + {options.MaxClassifierCallsPerRun} new; each retried up to {attempts}x on a bad answer)
+      LLM calls:        up to {plan.MaxThemeCalls} naming and grouping (cap {options.MaxThemeCallsPerRun} new), up to {plan.MaxClassifierCalls} classifying (cap {options.MaxClassifierCallsPerRun} new); each retried up to {attempts}x on a bad answer
       estimated cost:   ~US$ {plan.EstimatedUsd} (worst case: every call retried; cached results cost nothing)
     """));
 

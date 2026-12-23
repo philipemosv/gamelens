@@ -59,6 +59,14 @@ public class CohereEmbeddingClientTests
     }
 
     [Fact]
+    public void ParseResponse_UnknownResponseType_Fails()
+    {
+        using var stream = Json("""{"response_type":"embeddings_int8","embeddings":[[1,0]]}""");
+
+        Assert.Throws<InvalidDataException>(() => CohereEmbeddingClient.ParseResponse(stream, 1, 2));
+    }
+
+    [Fact]
     public async Task Embed_MoreThan96Texts_IsRejectedBeforeAnyCall()
     {
         var script = new ThrottleScript(0);

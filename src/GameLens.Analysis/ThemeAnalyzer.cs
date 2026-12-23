@@ -84,6 +84,7 @@ public sealed record AnalysisPlan(
     int ReviewsToEmbed,
     long EmbeddingTokens,
     int MaxThemeCalls,
+    int MaxClassifierCalls,
     decimal EstimatedUsd);
 
 /// <param name="Assignments">Classified review id → published theme id, or null (none, or a dropped candidate). Used by the evaluation.</param>
@@ -135,7 +136,6 @@ public sealed partial class ThemeAnalyzer(
 
         var classifierCalls = new[] { sample.Positive.Count, sample.Negative.Count }
             .Sum(n => (Math.Min(n, options.ClassifiedPerPolarity) + options.ClassifierReviewsPerCall - 1) / options.ClassifierReviewsPerCall);
-        themeCalls += classifierCalls;
 
         var usd = tokens / 1_000_000m * options.EmbeddingPricePerMillionTokens
             + attemptsPerCall * labelRounds * classifierCalls * (EstimatedClassifierInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
@@ -144,7 +144,7 @@ public sealed partial class ThemeAnalyzer(
                 + EstimatedThemeOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens)
             + attemptsPerCall * groupingCalls * (EstimatedGroupingInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
                 + EstimatedGroupingOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens);
-        return new AnalysisPlan(sample, missing.Count, tokens, themeCalls, decimal.Round(usd, 4));
+        return new AnalysisPlan(sample, missing.Count, tokens, themeCalls, classifierCalls, decimal.Round(usd, 4));
     }
 
     public async Task<AnalysisOutcome> RunAsync(string gameName, AnalysisPlan plan, AnalysisCache cache, CancellationToken cancellationToken)
