@@ -9,10 +9,10 @@ on:
 permissions:
   contents: read
 
-# A new push to the same branch cancels the previous run.
+# A new push to the same branch cancels the previous run, except on main: a deploy is never cut short.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build-and-test:
@@ -24,6 +24,11 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      # The CDK tests run the AWS CDK library, which runs on Node (jsii), and the rewrite function.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
 
       - name: Restore
         run: dotnet restore
@@ -65,3 +70,66 @@ jobs:
 
       - name: Build
         run: npx ng build
+
+  # Publishes the site after both jobs pass, only for pushes to main. AWS access through OIDC:
+  # a 1-hour role session, no stored keys. The role trusts only the production environment (D-037).
+  deploy:
+    needs: [build-and-test, web]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: web
+    env:
+      OUT: dist/gamelens-web/browser
+      BUCKET: ${{ vars.SITE_BUCKET }}
+      DISTRIBUTION_ID: ${{ vars.SITE_DISTRIBUTION_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        run: npx ng build
+
+      # A wrong path would upload nothing; an inline script would be blocked by the CSP.
+      - name: Check build output
+        run: |
+          test -f "$OUT/index.html" || { echo "No $OUT/index.html"; exit 1; }
+          if grep -q 'onload=' "$OUT/index.html" || grep -Eq '<script>|<script [^>]*>[^<]' "$OUT/index.html"; then
+            echo "index.html has inline script, which the CSP blocks"; exit 1
+          fi
+          test -n "$BUCKET" && test -n "$DISTRIBUTION_ID" || { echo "Set the production environment variables"; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          role-session-name: gamelens-deploy-${{ github.run_id }}
+          aws-region: us-east-1
+
+      # Order matters for visitors with the site open: hashed files first (kept, never deleted,
+      # because an open tab may still ask for an old chunk), then data and index.html, then the cache.
+      - name: Upload
+        run: |
+          aws s3 sync "$OUT" "s3://$BUCKET" --exclude index.html --exclude favicon.ico --exclude 'data/*' \
+            --cache-control 'public, max-age=31536000, immutable'
+          aws s3 sync "$OUT/data" "s3://$BUCKET/data" --delete --cache-control 'public, max-age=60'
+          aws s3 cp "$OUT/favicon.ico" "s3://$BUCKET/favicon.ico" --cache-control 'public, max-age=86400'
+          aws s3 cp "$OUT/index.html" "s3://$BUCKET/index.html" --cache-control 'public, max-age=60'
+
+      - name: Invalidate CDN cache
+        run: aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths '/*' --query 'Invalidation.Id' --output text

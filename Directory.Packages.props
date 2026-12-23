@@ -3,7 +3,9 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
+    <PackageVersion Include="Amazon.CDK.Lib" Version="2.279.0" />
     <PackageVersion Include="AWSSDK.BedrockRuntime" Version="4.1.100.1" />
+    <PackageVersion Include="Constructs" Version="10.8.1" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.UserSecrets" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.1" />
