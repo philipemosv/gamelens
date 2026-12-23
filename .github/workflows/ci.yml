@@ -104,6 +104,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    # One deploy at a time, never cut short; with the check below, an older build cannot overwrite a newer one.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
     env:
       OUT: site
       BUCKET: ${{ vars.SITE_BUCKET }}
@@ -115,7 +119,8 @@ jobs:
         run: |
           head=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)
           if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "main is now at $head; not publishing $GITHUB_SHA"
+            echo "::warning title=Deploy skipped::main is now at $head; not publishing the older $GITHUB_SHA"
+            echo "Deploy skipped: main moved on to \`$head\`." >> "$GITHUB_STEP_SUMMARY"
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
