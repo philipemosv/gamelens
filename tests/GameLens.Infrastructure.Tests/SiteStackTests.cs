@@ -13,7 +13,7 @@ public sealed class SiteStackTests
     private static readonly Lazy<Template> Site = new(() =>
     {
         var app = new App();
-        return Template.FromStack(new SiteStack(app, "Site", new StackProps { Env = new Amazon.CDK.Environment { Account = "111122223333", Region = "us-east-1" } }));
+        return Template.FromStack(new SiteStack(app, "Site", new StackProps { Env = new Amazon.CDK.Environment { Account = "111122223333", Region = "us-east-2" } }));
     });
 
     private static Dictionary<string, object> Props(params (string Key, object Value)[] items) => items.ToDictionary(i => i.Key, i => i.Value);

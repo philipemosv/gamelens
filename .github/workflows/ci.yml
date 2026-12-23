@@ -119,7 +119,7 @@ jobs:
         with:
           role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
           role-session-name: gamelens-deploy-${{ github.run_id }}
-          aws-region: us-east-1
+          aws-region: us-east-2
 
       # Order matters for visitors with the site open: hashed files first (kept, never deleted,
       # because an open tab may still ask for an old chunk), then data and index.html, then the cache.

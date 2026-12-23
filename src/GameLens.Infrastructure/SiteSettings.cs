@@ -3,7 +3,12 @@ namespace GameLens.Infrastructure;
 /// <summary>Fixed values of the deployment. Nothing here is secret.</summary>
 internal static class SiteSettings
 {
-    public const string Region = "us-east-1";
+    /// <summary>
+    /// The account's home Region. The AWS-managed organization policy allows only global services
+    /// (CloudFront, IAM, S3, Bedrock...) in us-east-1, so CloudFormation runs here (D-037).
+    /// CloudFront itself is global; no certificate is needed in us-east-1 without a custom domain.
+    /// </summary>
+    public const string Region = "us-east-2";
 
     public const string GitHubOidcHost = "token.actions.githubusercontent.com";
 
