@@ -86,6 +86,10 @@ npx aws-cdk@2.1152.0 deploy GameLensGitHubOidc GameLensSite
 Stacks live in us-east-2: the account's organization policy allows only global services in us-east-1.
 Teardown steps are in D-037.
 
+GitHub side (done once, by hand): environment `production` with a deployment branch rule allowing only `main`,
+and its variables `DEPLOY_ROLE_ARN`, `SITE_BUCKET`, `SITE_DISTRIBUTION_ID` and `SITE_URL` (values from the `GameLensSite` stack outputs; none is secret).
+The branch rule matters: the role trusts the environment, not a branch, so without the rule any branch could deploy.
+
 ## How this project is built
 
 Every change goes through a branch and a Pull Request: CI (build, format check, tests) plus an automated Claude Code review through the Claude GitHub App.

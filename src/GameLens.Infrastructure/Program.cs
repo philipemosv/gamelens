@@ -2,7 +2,8 @@ using Amazon.CDK;
 
 using GameLens.Infrastructure;
 
-// Deployed by the owner with short-lived admin credentials: `npx cdk deploy --all` (see README).
+// Deployed by the owner with short-lived admin credentials (README, "Infrastructure"):
+// npx aws-cdk@2.1152.0 deploy GameLensGitHubOidc GameLensSite
 var app = new App();
 var env = new Amazon.CDK.Environment
 {

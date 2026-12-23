@@ -101,8 +101,14 @@ public sealed class SiteStack : Stack
         }));
         deployRole.AddToPolicy(new PolicyStatement(new PolicyStatementProps
         {
-            Actions = ["s3:PutObject", "s3:DeleteObject"],
+            Actions = ["s3:PutObject"],
             Resources = [bucket.ArnForObjects("*")],
+        }));
+        // Only data files are ever removed; hashed files stay for visitors with an old page open.
+        deployRole.AddToPolicy(new PolicyStatement(new PolicyStatementProps
+        {
+            Actions = ["s3:DeleteObject"],
+            Resources = [bucket.ArnForObjects("data/*")],
         }));
         distribution.GrantCreateInvalidation(deployRole);
 

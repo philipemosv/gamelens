@@ -237,40 +237,6 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **The evaluation now measures the published numbers**: assignments.json holds the classifier's labels, the judge numbers themes in the same (discovery) order, and the report compares published vs judge share per theme. Same vendor and same prompt, only thinking differs: this measures consistency, not validity. A judge from another vendor (Amazon Nova) is the follow-up.
 - **Result (Sekiro):** agreement 77% / 73%, kappa 0.66 / 0.58 (was 0.19 / 0.19). The classifier is still more generous than the judge: the judge says none for 48% / 60% of reviews against 32% / 36% published, and "Hard but rewarding difficulty" is 36% published vs 18% by the judge. Remaining missed topics: camera and lock-on, input lag, controller detection (complaints); story and atmosphere, wish for more content, stealth (praise).
 
-## 2026-12-23 · Stage 4
-
-### D-037: The site is a private S3 bucket behind CloudFront, deployed by CDK in C#
-- **Infrastructure as code:** `src/GameLens.Infrastructure`, two stacks. `GameLensGitHubOidc` holds the GitHub OIDC provider (one per account, shared with later stages, survives a site teardown). `GameLensSite` holds the bucket, the distribution and the deploy role. Plain CloudFormation resources only (`OidcProviderNative`, no Lambda-backed custom resources). Template tests with `Amazon.CDK.Assertions`, no network.
-- **Bucket:** private, Block Public Access, SSE-S3, TLS only, bucket owner enforced. Read **and list** granted only to this distribution (OAC, `AWS:SourceArn`), so a missing file is a real 404 instead of S3's 403. CDK's warning about LIST is acknowledged in code: `/` always becomes `/index.html`.
-- **Routes:** a CloudFront Function (viewer request) sends paths whose last segment has no dot, outside `/data/` and `/media/`, to `/index.html`. Not 403/404 → index.html error pages: that would turn a missing report into a 200 HTML page. Known limitation: an unknown route is a 200 with Angular's not-found page (soft 404).
-- **Cache:** managed `CachingOptimized` policy, which follows each file's `Cache-Control`: hashed files 1 year `immutable`; `index.html` and `data/` 60 s; invalidation of `/*` after each deploy (one path, first 1,000 per month free).
-- **Headers:** CSP `default-src 'self'` with no inline scripts (inline styles allowed for Angular component styles), HSTS one year without preload (we do not own `cloudfront.net`), `X-Frame-Options: DENY`, `nosniff`, strict referrer. The Angular build no longer inlines critical CSS: it adds an inline `onload` script that this CSP blocks, and the deploy job fails if one appears.
-- **Deploy:** a `deploy` job in `ci.yml`, after both test jobs, only for pushes to `main`, in the GitHub environment `production` (deployment branch rule: `main`). Upload order keeps open tabs working: hashed files first and never deleted, then `data/` (with delete) and `index.html`, then invalidation. `main` runs are never cancelled mid-deploy.
-- **Identity:** the deploy role trusts `StringEquals` on `aud` = `sts.amazonaws.com` and `sub` = `repo:philipemosv@19894872/gamelens@1507639964:environment:production`. Repos created after July 2026 get immutable subjects with owner and repo ids, so a rename or transfer cannot reuse the trust; the exact value was read from a real token with a throwaway workflow, not guessed. The role may only list the bucket, put and delete objects, and create invalidations, for one hour.
-- **People:** the owner deploys infrastructure with `aws login` (short-lived console credentials, MFA), never an access key. The CDK bootstrap gives CloudFormation `AdministratorAccess` by default; acceptable while only the owner deploys infrastructure.
-- **Region us-east-2:** the account is on the new AWS account experience, inside an AWS-managed organization whose policy allows only global services (CloudFront, IAM, S3, Bedrock, billing...) in us-east-1. CloudFormation and Lambda work in the home Region, us-east-2. CloudFront is global; without a custom domain no us-east-1 certificate is needed. Bedrock calls stay in us-east-1.
-- **Not done:** custom domain (Route 53 plus a domain; also the only way to require TLS 1.2+, since the default `*.cloudfront.net` certificate allows TLSv1), access logs (cost), WAF (from US$ 5/month), the CloudFront flat-rate Free plan (no overage charges; worth comparing in stage 7).
-- **Cost:** CloudFront always-free tier (1 TB, 10M requests, 2M function invocations per month); S3 under 1 MB; bootstrap bucket and ECR repository empty. Expected about US$ 0.
-- **Teardown:** `aws s3 rm s3://<bucket> --recursive`, `cdk destroy GameLensSite`, `cdk destroy GameLensGitHubOidc`; CDKToolkit: turn off termination protection, delete the stack, then empty (all versions) and delete its bucket and ECR repository; remove the GitHub environment variables.
-- Amends D-028: the account is on the Paid plan, and advanced features are now active (see AI mistakes).
-
-### D-038: Steam Web API terms allow this site as built
-- Read https://steamcommunity.com/dev/apiterms (last updated July 2010). No clause covers aggregates or summaries; Steam Data may be presented "to end users via a web site ... owned and operated by you".
-- Kept: nothing may imply endorsement by Valve ("Not affiliated with Valve" in the footer); no review text is shown (summaries are validated against 8+ copied words); no author ids are stored.
-- The terms require a privacy policy for non-public end-user data. The site has none (no accounts, cookies or tracking), and the footer says so.
-- Residual risk: "for their personal use" is ambiguous for a public site, and the "Steam Web API Network Branding Requirements" the terms cite could not be found. Excerpts as evidence (future phase) need a new check.
-
-### D-039: Spend alerts replace the lost spend limit
-- Activating advanced features removed the account's US$ 50 spend limit for good. Budget "GameLens monthly" (US$ 20) emails at US$ 5 actual, US$ 20 actual and US$ 20 forecast, on top of the US$ 1 zero-spend budget. Budgets with alerts are free.
-- An automatic budget action (apply a deny SCP from the management account) is deferred to stage 7 (spend and abuse caps): it would block creating resources, but not the traffic cost of an existing distribution, which needs a manual reaction anyway.
-
-### AI mistakes and fixes (stage 4)
-- **Assumed the account was on the Free plan** from D-028 and warned it would close in 6 months. The plan API showed Paid, with credits left. Check the account state before reasoning about it.
-- **Concluded CloudFormation and Lambda were forbidden on the account after testing only us-east-1**, and recommended activating advanced features, which is irreversible and removed the US$ 50 spend limit. The organization policy restricts by Region; both services worked in us-east-2 all along. Activation was most likely unnecessary. Lesson: before recommending an irreversible step, test the alternatives that cost nothing (other Regions, reading the denying policy). The `architect` had also claimed CloudFormation was allowed without noticing the Region rule.
-- **Wrote the build output path as `web/dist/web/browser`.** The project is `gamelens-web`; a `sync --delete` from a missing folder could have emptied the bucket. Caught by the `architect`; the deploy job now fails without `index.html`.
-- **Planned a CSP that would have blocked the site's stylesheet** (Angular's inline critical-CSS loader). Caught by the `architect`, confirmed in the build, fixed in `angular.json`.
-- **Started CDK template tests in parallel**; the jsii runtime cannot start from several tests at once. The infrastructure tests now run one at a time.
-
 ### AI mistakes and fixes (stage 3)
 - **Assumed the documented Titan quota (6,000 requests/min) applied to this account.** It was throttled twice; pacing and long pauses were added (D-029).
 - **Recommended IAM Identity Center before checking the account plan.** On a Free plan account it needs an irreversible upgrade; switched to a least-privilege IAM user after reading the docs (D-028).
@@ -307,3 +273,38 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **The generated `.editorconfig` had `insert_final_newline = false`**, which made `dotnet format` reject normal files. Changed to `true`.
 - **Branch first created with a Portuguese name** (`etapa-0/...`); renamed to `stage-0/foundation` after the English-only decision.
 - **Tried to call the new `reviewer` subagent in the same session that created it.** Claude Code loads subagents at session start, so it was not found. Ran the same prompt on a Sonnet general-purpose agent instead; from the next session on, `reviewer` and `architect` are available by name.
+
+## 2026-12-23 · Stage 4
+
+### D-037: The site is a private S3 bucket behind CloudFront, deployed by CDK in C#
+- **Infrastructure as code:** `src/GameLens.Infrastructure`, two stacks. `GameLensGitHubOidc` holds the GitHub OIDC provider (one per account, shared with later stages, survives a site teardown). `GameLensSite` holds the bucket, the distribution and the deploy role. Plain CloudFormation resources only (`OidcProviderNative`, no Lambda-backed custom resources). Template tests with `Amazon.CDK.Assertions`, no network.
+- **Bucket:** private, Block Public Access, SSE-S3, TLS only, bucket owner enforced. Read **and list** granted only to this distribution (OAC, `AWS:SourceArn`), so a missing file is a real 404 instead of S3's 403. CDK's warning about LIST is acknowledged in code: `/` always becomes `/index.html`.
+- **Routes:** a CloudFront Function (viewer request) sends paths whose last segment has no dot, outside `/data/` and `/media/`, to `/index.html`. Not 403/404 → index.html error pages: that would turn a missing report into a 200 HTML page. Known limitation: an unknown route is a 200 with Angular's not-found page (soft 404).
+- **Cache:** managed `CachingOptimized` policy, which follows each file's `Cache-Control`: hashed files 1 year `immutable`; `index.html` and `data/` 60 s; invalidation of `/*` after each deploy (one path, first 1,000 per month free).
+- **Headers:** CSP `default-src 'self'` with no inline scripts (inline styles allowed for Angular component styles), HSTS one year without preload (we do not own `cloudfront.net`), `X-Frame-Options: DENY`, `nosniff`, strict referrer. The Angular build no longer inlines critical CSS: it adds an inline `onload` script that this CSP blocks, and the deploy job fails if one appears.
+- **Deploy:** a `deploy` job in `ci.yml`, after both test jobs, only for pushes to `main`, in the GitHub environment `production` (deployment branch rule: `main`). Upload order keeps open tabs working: hashed files first and never deleted, then `data/` (with delete) and `index.html`, then invalidation. `main` runs are never cancelled mid-deploy.
+- **Identity:** the deploy role trusts `StringEquals` on `aud` = `sts.amazonaws.com` and `sub` = `repo:philipemosv@19894872/gamelens@1507639964:environment:production`. Repos created after July 2026 get immutable subjects with owner and repo ids, so a rename or transfer cannot reuse the trust; the exact value was read from a real token with a throwaway workflow, not guessed. The role may only list the bucket, put and delete objects, and create invalidations, for one hour.
+- **People:** the owner deploys infrastructure with `aws login` (short-lived console credentials, MFA), never an access key. The CDK bootstrap gives CloudFormation `AdministratorAccess` by default; acceptable while only the owner deploys infrastructure.
+- **Region us-east-2:** the account is on the new AWS account experience, inside an AWS-managed organization whose policy allows only global services (CloudFront, IAM, S3, Bedrock, billing...) in us-east-1. CloudFormation and Lambda work in the home Region, us-east-2. CloudFront is global; without a custom domain no us-east-1 certificate is needed. Bedrock calls stay in us-east-1.
+- **Account id in logs:** the role ARN is an environment variable, so the account id appears in the public run logs. An account id is not a credential (AWS documents it as not secret); the trust policy, not secrecy, protects the role.
+- **Not done:** custom domain (Route 53 plus a domain; also the only way to require TLS 1.2+, since the default `*.cloudfront.net` certificate allows TLSv1), access logs (cost), WAF (from US$ 5/month), the CloudFront flat-rate Free plan (no overage charges; worth comparing in stage 7).
+- **Cost:** CloudFront always-free tier (1 TB, 10M requests, 2M function invocations per month); S3 under 1 MB; bootstrap bucket and ECR repository empty. Expected about US$ 0.
+- **Teardown:** `aws s3 rm s3://<bucket> --recursive`, `cdk destroy GameLensSite`, `cdk destroy GameLensGitHubOidc`; CDKToolkit: turn off termination protection, delete the stack, then empty (all versions) and delete its bucket and ECR repository; remove the GitHub environment variables.
+- Amends D-028: the account is on the Paid plan, and advanced features are now active (see AI mistakes).
+
+### D-038: Steam Web API terms allow this site as built
+- Read https://steamcommunity.com/dev/apiterms (last updated July 2010). No clause covers aggregates or summaries; Steam Data may be presented "to end users via a web site ... owned and operated by you".
+- Kept: nothing may imply endorsement by Valve ("Not affiliated with Valve" in the footer); no review text is shown (summaries are validated against 8+ copied words); no author ids are stored.
+- The terms require a privacy policy for non-public end-user data. The site has none (no accounts, cookies or tracking), and the footer says so.
+- Residual risk: "for their personal use" is ambiguous for a public site, and the "Steam Web API Network Branding Requirements" the terms cite could not be found. Excerpts as evidence (future phase) need a new check.
+
+### D-039: Spend alerts replace the lost spend limit
+- Activating advanced features removed the account's US$ 50 spend limit for good. Budget "GameLens monthly" (US$ 20) emails at US$ 5 actual, US$ 20 actual and US$ 20 forecast, on top of the US$ 1 zero-spend budget. Budgets with alerts are free.
+- An automatic budget action (apply a deny SCP from the management account) is deferred to stage 7 (spend and abuse caps): it would block creating resources, but not the traffic cost of an existing distribution, which needs a manual reaction anyway.
+
+### AI mistakes and fixes (stage 4)
+- **Assumed the account was on the Free plan** from D-028 and warned it would close in 6 months. The plan API showed Paid, with credits left. Check the account state before reasoning about it.
+- **Concluded CloudFormation and Lambda were forbidden on the account after testing only us-east-1**, and recommended activating advanced features, which is irreversible and removed the US$ 50 spend limit. The organization policy restricts by Region; both services worked in us-east-2 all along. Activation was most likely unnecessary. Lesson: before recommending an irreversible step, test the alternatives that cost nothing (other Regions, reading the denying policy). The `architect` had also claimed CloudFormation was allowed without noticing the Region rule.
+- **Wrote the build output path as `web/dist/web/browser`.** The project is `gamelens-web`; a `sync --delete` from a missing folder could have emptied the bucket. Caught by the `architect`; the deploy job now fails without `index.html`.
+- **Planned a CSP that would have blocked the site's stylesheet** (Angular's inline critical-CSS loader). Caught by the `architect`, confirmed in the build, fixed in `angular.json`.
+- **Started CDK template tests in parallel**; the jsii runtime cannot start from several tests at once. The infrastructure tests now run one at a time.

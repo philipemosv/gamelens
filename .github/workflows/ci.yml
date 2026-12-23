@@ -71,8 +71,28 @@ jobs:
       - name: Build
         run: npx ng build
 
+      # A file with an inline script would be blocked by the site's CSP (D-037).
+      - name: Check build output
+        run: |
+          out=dist/gamelens-web/browser
+          test -f "$out/index.html" || { echo "No $out/index.html"; exit 1; }
+          if grep -q 'onload=' "$out/index.html" || grep -Eo '<script[^>]*>' "$out/index.html" | grep -vq 'src='; then
+            echo "index.html has an inline script, which the CSP blocks"; exit 1
+          fi
+
+      # The tested build is what goes live: the deploy job never runs npm (D-037).
+      - name: Keep build for deploy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: web/dist/gamelens-web/browser
+          retention-days: 1
+          if-no-files-found: error
+
   # Publishes the site after both jobs pass, only for pushes to main. AWS access through OIDC:
   # a 1-hour role session, no stored keys. The role trusts only the production environment (D-037).
+  # No npm here: a compromised package could otherwise request this job's token and assume the role.
   deploy:
     needs: [build-and-test, web]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -84,52 +104,59 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    defaults:
-      run:
-        working-directory: web
     env:
-      OUT: dist/gamelens-web/browser
+      OUT: site
       BUCKET: ${{ vars.SITE_BUCKET }}
       DISTRIBUTION_ID: ${{ vars.SITE_DISTRIBUTION_ID }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Re-running an old run would publish an old build and delete newer reports.
+      - name: Skip if not the latest main
+        id: latest
+        run: |
+          head=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is now at $head; not publishing $GITHUB_SHA"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.latest.outputs.publish == 'true'
         with:
-          node-version-file: web/.nvmrc
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          name: site
+          path: site
 
-      - name: Install
-        run: npm ci
-
-      - name: Build
-        run: npx ng build
-
-      # A wrong path would upload nothing; an inline script would be blocked by the CSP.
-      - name: Check build output
+      - name: Check configuration
+        if: steps.latest.outputs.publish == 'true'
         run: |
           test -f "$OUT/index.html" || { echo "No $OUT/index.html"; exit 1; }
-          if grep -q 'onload=' "$OUT/index.html" || grep -Eq '<script>|<script [^>]*>[^<]' "$OUT/index.html"; then
-            echo "index.html has inline script, which the CSP blocks"; exit 1
-          fi
           test -n "$BUCKET" && test -n "$DISTRIBUTION_ID" || { echo "Set the production environment variables"; exit 1; }
 
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        if: steps.latest.outputs.publish == 'true'
         with:
           role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
           role-session-name: gamelens-deploy-${{ github.run_id }}
           aws-region: us-east-2
 
-      # Order matters for visitors with the site open: hashed files first (kept, never deleted,
-      # because an open tab may still ask for an old chunk), then data and index.html, then the cache.
+      # Order keeps visitors with the site open working:
+      # 1. hashed files (js, css, media) for a year, never deleted: an open tab may still ask for an old chunk;
+      # 2. reports, then the index that lists them, so no listed report is missing;
+      # 3. other unhashed files, short cache (a browser cache cannot be invalidated);
+      # 4. index.html last; 5. remove reports no longer published; 6. drop the CDN copies.
       - name: Upload
+        if: steps.latest.outputs.publish == 'true'
         run: |
-          aws s3 sync "$OUT" "s3://$BUCKET" --exclude index.html --exclude favicon.ico --exclude 'data/*' \
+          aws s3 sync "$OUT" "s3://$BUCKET" --exclude '*' --include '*.js' --include '*.css' --include 'media/*' \
             --cache-control 'public, max-age=31536000, immutable'
-          aws s3 sync "$OUT/data" "s3://$BUCKET/data" --delete --cache-control 'public, max-age=60'
-          aws s3 cp "$OUT/favicon.ico" "s3://$BUCKET/favicon.ico" --cache-control 'public, max-age=86400'
+          aws s3 sync "$OUT/data/reports" "s3://$BUCKET/data/reports" --cache-control 'public, max-age=60'
+          aws s3 cp "$OUT/data/games.json" "s3://$BUCKET/data/games.json" --cache-control 'public, max-age=60'
+          aws s3 sync "$OUT" "s3://$BUCKET" --exclude '*.js' --exclude '*.css' --exclude 'media/*' --exclude 'data/*' --exclude index.html \
+            --cache-control 'public, max-age=3600'
           aws s3 cp "$OUT/index.html" "s3://$BUCKET/index.html" --cache-control 'public, max-age=60'
+          aws s3 sync "$OUT/data" "s3://$BUCKET/data" --delete --cache-control 'public, max-age=60'
 
       - name: Invalidate CDN cache
+        if: steps.latest.outputs.publish == 'true'
         run: aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths '/*' --query 'Invalidation.Id' --output text

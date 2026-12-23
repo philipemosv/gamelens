@@ -27,16 +27,21 @@ public sealed class SiteStackTests
     }
 
     [Fact]
-    public void BucketPolicy_LetsOnlyThisDistributionReadAndList()
+    public void BucketPolicy_AllowsOnlyThisDistribution_AndDeniesPlainHttp()
     {
-        Site.Value.HasResourceProperties("AWS::S3::BucketPolicy", Props(("PolicyDocument", Props(("Statement", Match.ArrayWith(
-        [
-            Match.ObjectLike(Props(
-                ("Effect", "Allow"),
-                ("Principal", Props(("Service", "cloudfront.amazonaws.com"))),
-                ("Action", Match.ArrayWith(["s3:ListBucket"])),
-                ("Condition", Props(("StringEquals", Props(("AWS:SourceArn", Match.AnyValue()))))))),
-        ]))))));
+        var statements = Statements("AWS::S3::BucketPolicy");
+        var allows = statements.Where(st => st.GetProperty("Effect").GetString() == "Allow").ToList();
+
+        Assert.NotEmpty(allows);
+        Assert.All(allows, st =>
+        {
+            Assert.Equal("cloudfront.amazonaws.com", st.GetProperty("Principal").GetProperty("Service").GetString());
+            var sourceArn = st.GetProperty("Condition").GetProperty("StringEquals").GetProperty("AWS:SourceArn").GetRawText();
+            Assert.Contains("SiteE53D7754", sourceArn, StringComparison.Ordinal);   // the distribution's logical id
+        });
+        Assert.Equal(["s3:GetObject", "s3:ListBucket"], allows.SelectMany(Actions).Order(StringComparer.Ordinal));
+        Assert.Contains(statements, st => st.GetProperty("Effect").GetString() == "Deny"
+            && st.GetProperty("Condition").GetProperty("Bool").GetProperty("aws:SecureTransport").GetString() == "false");
     }
 
     [Fact]
@@ -57,11 +62,14 @@ public sealed class SiteStackTests
     [Fact]
     public void Headers_SendStrictCspAndHsts()
     {
+        const string Csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            + "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
+
         Site.Value.HasResourceProperties("AWS::CloudFront::ResponseHeadersPolicy", Props(("ResponseHeadersPolicyConfig", Match.ObjectLike(Props(
             ("SecurityHeadersConfig", Match.ObjectLike(Props(
-                ("ContentSecurityPolicy", Props(("ContentSecurityPolicy", SiteSettings.ContentSecurityPolicy), ("Override", true))),
+                ("ContentSecurityPolicy", Props(("ContentSecurityPolicy", Csp), ("Override", true))),
+                ("FrameOptions", Props(("FrameOption", "DENY"), ("Override", true))),
                 ("StrictTransportSecurity", Match.ObjectLike(Props(("AccessControlMaxAgeSec", 31_536_000))))))))))));
-        Assert.Contains("script-src 'self';", SiteSettings.ContentSecurityPolicy, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -82,18 +90,52 @@ public sealed class SiteStackTests
     }
 
     [Fact]
-    public void DeployRole_CanOnlyUploadAndInvalidate()
+    public void DeployRole_CanOnlyUploadDeleteDataAndInvalidate()
     {
-        var policies = Site.Value.FindResources("AWS::IAM::Policy");
-        var json = JsonSerializer.Serialize(policies);
-        using var doc = JsonDocument.Parse(json);
-        var actions = doc.RootElement.EnumerateObject()
-            .SelectMany(p => p.Value.GetProperty("Properties").GetProperty("PolicyDocument").GetProperty("Statement").EnumerateArray())
-            .SelectMany(s => s.GetProperty("Action") is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray().Select(x => x.GetString()!) : [s.GetProperty("Action").GetString()!])
+        var granted = Statements("AWS::IAM::Policy")
+            .SelectMany(st => Actions(st).Select(a => $"{a} on {Resource(st)}"))
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Assert.Equal(["cloudfront:CreateInvalidation", "s3:DeleteObject", "s3:ListBucket", "s3:PutObject"], actions);
+        Assert.Equal(
+        [
+            "cloudfront:CreateInvalidation on distribution/SiteE53D7754",
+            "s3:DeleteObject on SiteBucket397A1860/data/*",
+            "s3:ListBucket on SiteBucket397A1860",
+            "s3:PutObject on SiteBucket397A1860/*",
+        ], granted);
+
+        var role = Single("AWS::IAM::Role").GetProperty("Properties");
+        Assert.False(role.TryGetProperty("ManagedPolicyArns", out _));
+        Assert.False(role.TryGetProperty("Policies", out _));
+    }
+
+    private static JsonElement Single(string type)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(Site.Value.FindResources(type)));
+        return doc.RootElement.EnumerateObject().Single().Value.Clone();
+    }
+
+    private static List<JsonElement> Statements(string type)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(Site.Value.FindResources(type)));
+        return [.. doc.RootElement.EnumerateObject()
+            .SelectMany(p => p.Value.GetProperty("Properties").GetProperty("PolicyDocument").GetProperty("Statement").EnumerateArray())
+            .Select(st => st.Clone())];
+    }
+
+    private static IEnumerable<string> Actions(JsonElement statement) =>
+        statement.GetProperty("Action") is { ValueKind: JsonValueKind.Array } many
+            ? many.EnumerateArray().Select(a => a.GetString()!)
+            : [statement.GetProperty("Action").GetString()!];
+
+    /// <summary>A readable resource: logical ids and suffixes from the CloudFormation intrinsic, no account or partition.</summary>
+    private static string Resource(JsonElement statement)
+    {
+        var raw = statement.GetProperty("Resource").GetRawText();
+        var ids = System.Text.RegularExpressions.Regex.Matches(raw, @"(Site[A-Za-z0-9]+|distribution/|/data/\*|/\*)")
+            .Select(m => m.Value).ToList();
+        return string.Concat(ids);
     }
 
     [Theory]
