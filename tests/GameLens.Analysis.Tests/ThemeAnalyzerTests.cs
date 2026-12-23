@@ -252,6 +252,14 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_EmbedderReturnsWrongVectorCount_Fails()
+    {
+        _embeddings.DropOne = true;
+
+        await Assert.ThrowsAsync<InvalidDataException>(RunAsync);
+    }
+
+    [Fact]
     public async Task Run_NoSpecificCluster_Fails()
     {
         _writer.AllGeneric = true;
@@ -285,6 +293,8 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
 
         public int MaxBatchSize => 7;
 
+        public bool DropOne { get; set; }
+
         public Task<IReadOnlyList<float[]>> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
         {
             Assert.InRange(texts.Count, 1, MaxBatchSize);
@@ -296,7 +306,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
                 vector[(text.Length + TopicOf(text)) % 8] += 0.01f * (text.Length % 5);
                 return vector;
             })];
-            return Task.FromResult(vectors);
+            return Task.FromResult(DropOne ? [.. vectors.Skip(1)] : vectors);
         }
     }
 

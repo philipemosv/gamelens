@@ -31,18 +31,27 @@ For the chart only, `--series-only --app all` reads one review per month to get 
 ```bash
 dotnet run --project src/GameLens.Analyzer -- --app 814380 --dry-run   # what it would call and cost
 dotnet run --project src/GameLens.Analyzer -- --app 814380             # writes data/{appId}/analysis/themes.json
+dotnet run --project src/GameLens.Analyzer -- --app 814380 --evaluate  # LLM judge → docs/eval/{appId}.md
 ```
 
 Samples up to 2,000 reviews per polarity (window grows from 12 months until each side has 500),
-embeds them with Amazon Titan Text Embeddings V2 (Bedrock), clusters them with k-means, and asks
-DeepSeek to name the clusters and group names that describe the same complaint or praise.
+embeds them with Cohere Embed v4 on Amazon Bedrock (96 texts per call), clusters them with k-means,
+and asks DeepSeek to name the clusters and group names that describe the same complaint or praise.
+Shares come from DeepSeek labelling a random sample of 300 reviews per polarity with their main theme or none.
+`--evaluate` has a second DeepSeek mode (with thinking) label another sample and writes agreement, Cohen's kappa
+and topics no theme covers; no review text is written.
 Every paid result is cached under `data/{appId}/analysis/cache/`; a re-run with the same input costs nothing.
-Sekiro: about US$ 0.03 for a first run. Design and limits: [DECISIONS.md](docs/DECISIONS.md) D-023 to D-030.
+`--dry-run` prints the worst-case price first (every call retried); a real first run on Sekiro costs a few cents.
+`Embeddings:Provider` = `Titan` switches back to Titan Text Embeddings V2.
+Design and limits: [DECISIONS.md](docs/DECISIONS.md) D-023 to D-036.
 
 Credentials are never in the repo. Configure them yourself, in a real terminal:
 
 - **AWS:** a profile named `gamelens` (`aws configure --profile gamelens`, region `us-east-1`) whose
-  only permission is `bedrock:InvokeModel` on `amazon.titan-embed-text-v2:0`. Override with `AWS_PROFILE`.
+  only permission is `bedrock:InvokeModel` on the foundation-model ARNs of `cohere.embed-v4:0`
+  (and `amazon.titan-embed-text-v2:0` if you use Titan). Override with `AWS_PROFILE`.
+  Cohere is sold through AWS Marketplace: the first call must come from an identity that may subscribe
+  (the account admin, for example in CloudShell); the restricted user cannot.
 - **DeepSeek:** `read -rs K`, paste the key, then
   `dotnet user-secrets set DeepSeek:ApiKey "$K" --project src/GameLens.Analyzer; unset K`
   (or the environment variable `DeepSeek__ApiKey`).

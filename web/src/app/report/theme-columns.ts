@@ -39,7 +39,8 @@ import { formatDate, formatInteger, formatShare } from '../shared/format';
     @if (report().analysis; as a) {
       <p class="source">
         Themes from {{ int(a.reviewsAnalyzed) }} analysed reviews written between
-        {{ date(a.from) }} and {{ date(a.to) }}.
+        {{ date(a.from) }} and {{ date(a.to) }}. Shares are estimates: an AI model labelled a random
+        sample of these reviews, so each carries a few points of margin.
       </p>
     }
   `,

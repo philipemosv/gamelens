@@ -27,7 +27,10 @@ public sealed class AnalyzerOptions
     /// <summary>Candidates with fewer classified reviews are noise and not published (about 3% of 300).</summary>
     public int MinClassifiedReviews { get; set; } = 10;
 
-    /// <summary>Hard cap on new classifier calls, checked before each call.</summary>
+    /// <summary>
+    /// Hard cap on new classifier calls, checked before each call. One call may take up to 3 rounds
+    /// × DeepSeek:MaxAttempts requests; the estimate includes that.
+    /// </summary>
     public int MaxClassifierCallsPerRun { get; set; } = 40;
 
     /// <summary>Reviews closest to the cluster centre sent to the theme writer.</summary>
@@ -121,7 +124,8 @@ public sealed partial class ThemeAnalyzer(
     private const int EstimatedGroupingOutputTokens = 1_000;
 
     /// <param name="attemptsPerCall">Most requests the writer may send per call (its retries), for a true worst case.</param>
-    public AnalysisPlan Plan(ReviewSample sample, AnalysisCache cache, int attemptsPerCall = 1)
+    /// <param name="labelRounds">Most rounds a classifier call may take (skipped reviews asked again).</param>
+    public AnalysisPlan Plan(ReviewSample sample, AnalysisCache cache, int attemptsPerCall = 1, int labelRounds = 3)
     {
         var missing = All(sample).Where(r => !cache.TryGetEmbedding(EmbeddingKey(r), out _)).ToList();
         var tokens = missing.Sum(r => (long)EstimateTokens(r.Text));
@@ -134,7 +138,7 @@ public sealed partial class ThemeAnalyzer(
         themeCalls += classifierCalls;
 
         var usd = tokens / 1_000_000m * options.EmbeddingPricePerMillionTokens
-            + attemptsPerCall * classifierCalls * (EstimatedClassifierInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
+            + attemptsPerCall * labelRounds * classifierCalls * (EstimatedClassifierInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
                 + EstimatedClassifierOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens)
             + attemptsPerCall * namingCalls * (EstimatedThemeInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
                 + EstimatedThemeOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens)
@@ -169,7 +173,7 @@ public sealed partial class ThemeAnalyzer(
 
         var complaints = await ThemesFor(Polarity.Negative, plan.Sample.Negative).ConfigureAwait(false);
         var praise = await ThemesFor(Polarity.Positive, plan.Sample.Positive).ConfigureAwait(false);
-        LogDone(complaints.Count, praise.Count, themeCalls);
+        LogDone(complaints.Count, praise.Count, themeCalls, classifierBudget.Used);
 
         return new AnalysisOutcome(new AnalysisResult(
             plan.Sample.From,
@@ -462,11 +466,11 @@ public sealed partial class ThemeAnalyzer(
     /// <summary>New (uncached) theme calls allowed in one run. Per run, not per analyzer, so the analyzer stays reusable.</summary>
     private sealed class CallBudget(int max, string setting)
     {
-        private int _used;
+        public int Used { get; private set; }
 
         public void Take()
         {
-            if (++_used > max)
+            if (++Used > max)
             {
                 throw new CostLimitExceededException(string.Create(CultureInfo.InvariantCulture,
                     $"More than {setting} ({max}) new calls; stopped before the next one."));
@@ -510,6 +514,6 @@ public sealed partial class ThemeAnalyzer(
     [LoggerMessage(Level = LogLevel.Information, Message = "{Polarity} classified {Count} reviews: {None} about none of the candidates; {Dropped} candidates dropped")]
     private partial void LogClassified(Polarity polarity, int count, int none, int dropped);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Themes: {Complaints} complaints, {Praise} praise; {Calls} new theme calls")]
-    private partial void LogDone(int complaints, int praise, int calls);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Themes: {Complaints} complaints, {Praise} praise; {Calls} new naming/grouping calls, {ClassifierCalls} new classifier calls")]
+    private partial void LogDone(int complaints, int praise, int calls, int classifierCalls);
 }

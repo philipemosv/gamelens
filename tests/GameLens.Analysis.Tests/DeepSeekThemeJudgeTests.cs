@@ -103,6 +103,21 @@ public class DeepSeekThemeJudgeTests
         Assert.DoesNotContain("camera is bad", handler.Bodies[1], StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Label_ReviewStillSkippedAfterThreeRounds_Fails()
+    {
+        var partial = """{"labels":[{"review":1,"main":1}]}""";
+        var handler = new QueueHandler(partial, partial, partial);
+        var options = new DeepSeekOptions { ApiKey = "k", RetryBaseDelay = TimeSpan.Zero };
+        using var http = new HttpClient(handler) { BaseAddress = options.BaseAddress };
+        var classifier = new DeepSeekThemeClassifier(http, options, TimeProvider.System);
+
+        var fourReviews = Request with { Reviews = [.. Request.Reviews, "music is great"] };   // each round labels only one
+
+        await Assert.ThrowsAsync<ThemeWriterException>(() => classifier.LabelAsync(fourReviews, TestContext.Current.CancellationToken));
+        Assert.Equal(3, handler.Bodies.Count);
+    }
+
     private sealed class QueueHandler(params string[] contents) : HttpMessageHandler
     {
         private readonly Queue<string> _contents = new(contents);

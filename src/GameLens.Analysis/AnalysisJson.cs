@@ -49,7 +49,13 @@ public static class AnalysisJson
         }
 
         using var stream = File.OpenRead(path);
-        return JsonSerializer.Deserialize(stream, Context.AssignmentsFile);
+        var file = JsonSerializer.Deserialize(stream, Context.AssignmentsFile);
+        if (file?.ThemesSha256 is null || file.Assignments is null || file.ThemeOrder is null)
+        {
+            throw new InvalidDataException($"{path} is incomplete or from an older version. Run the analysis again.");
+        }
+
+        return file;
     }
 
     public static string Sha256(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));

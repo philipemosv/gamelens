@@ -47,7 +47,7 @@ public static partial class ThemeValidator
             errors.Add($"{field} contains a link");
         }
 
-        if (value.IndexOfAny(['<', '>', '`', '{', '}']) >= 0 || value.Contains('\n', StringComparison.Ordinal))
+        if (value.IndexOfAny(['<', '>', '`', '{', '}', '|']) >= 0 || value.Contains('\n', StringComparison.Ordinal))
         {
             errors.Add($"{field} contains markup or line breaks");
         }

@@ -229,7 +229,7 @@ public static class EvalReport
         md.Append(c, $"- Date: {result.Date:yyyy-MM-dd}\n");
         md.Append(c, $"- Analysis: {result.Analysis.ReviewsAnalyzed:N0} reviews from {result.Analysis.From:yyyy-MM-dd} to {result.Analysis.To:yyyy-MM-dd}; embeddings `{result.Analysis.EmbeddingModel}`, themes `{result.Analysis.ThemeModel}`\n");
         md.Append(c, $"- Judge: `{result.JudgeModel}` with thinking labels a seeded sample of classified reviews with the main published theme, or none (method: DECISIONS D-035, D-036)\n");
-        md.Append("- What this measures: **classifier vs thinking judge, same vendor and prompt**. It shows consistency, not validity: both share the prompt's blind spots. A judge from another vendor is the real check (follow-up).\n");
+        md.Append("- What this measures: **classifier vs thinking judge, same vendor and labelling prompt** (the classifier chose among up to 5 candidates, the judge sees only the published themes). It shows consistency, not validity: both share the prompt's blind spots. A judge from another vendor is the real check (follow-up).\n");
         md.Append("- With about 60 reviews per polarity, percentages carry roughly ±12 points.\n");
 
         foreach (var p in result.Polarities)
@@ -303,10 +303,28 @@ public sealed class EvalOptions
     /// <summary>Hard cap on new judge calls (each may be retried by the judge).</summary>
     public int MaxCallsPerRun { get; set; } = 12;
 
-    /// <summary>Worst case per call, for the estimate: thinking tokens are billed as output.</summary>
+    /// <summary>Worst case per label call (20 reviews), for the estimate: thinking tokens are billed as output.</summary>
     public int EstimatedInputTokensPerCall { get; set; } = 8_000;
 
     public int EstimatedOutputTokensPerCall { get; set; } = 8_000;
+
+    /// <summary>The missed-topics call sends the whole polarity sample (60 reviews of ≤1,000 chars).</summary>
+    public int EstimatedMissedInputTokensPerCall { get; set; } = 20_000;
+
+    /// <summary>Minimum reviews for a missed topic to be reported as frequent; smaller ones are dropped.</summary>
+    public int MinMissedTopicReviews { get; set; } = 3;
+
+    /// <summary>
+    /// Worst-case US$: every label call can take 3 rounds (skipped reviews asked again) × the
+    /// writer's attempts; the missed-topics call is sized separately.
+    /// </summary>
+    public decimal EstimateUsd(int attempts, decimal inputPrice, decimal outputPrice, int labelRounds = 3)
+    {
+        var labelCalls = 2 * ((ReviewsPerPolarity + ReviewsPerCall - 1) / ReviewsPerCall);
+        var perLabel = EstimatedInputTokensPerCall / 1_000_000m * inputPrice + EstimatedOutputTokensPerCall / 1_000_000m * outputPrice;
+        var perMissed = EstimatedMissedInputTokensPerCall / 1_000_000m * inputPrice + EstimatedOutputTokensPerCall / 1_000_000m * outputPrice;
+        return decimal.Round(attempts * ((labelCalls * labelRounds * perLabel) + (2 * perMissed)), 4);
+    }
 }
 
 /// <summary>
@@ -314,6 +332,16 @@ public sealed class EvalOptions
 /// themes.json it belongs to. Theme ids are not stable across runs, so the evaluation refuses
 /// assignments from another run.
 /// </summary>
+public static class EvalInputs
+{
+    /// <summary>
+    /// assignments.json is only valid for the themes.json it was written with: theme ids and
+    /// numbering change between runs, so evaluating a mismatch would score the wrong themes.
+    /// </summary>
+    public static bool Matches(byte[] themesJson, AssignmentsFile assignments) =>
+        string.Equals(AnalysisJson.Sha256(themesJson), assignments.ThemesSha256, StringComparison.Ordinal);
+}
+
 /// <param name="Assignments">Classified review id → published theme id, or null (none, or a dropped candidate).</param>
 /// <param name="ThemeOrder">Published theme ids in discovery order: the judge numbers themes the same way the classifier did.</param>
 public sealed record AssignmentsFile(string ThemesSha256, IReadOnlyDictionary<string, string?> Assignments, IReadOnlyList<string> ThemeOrder);
@@ -349,6 +377,12 @@ public sealed class ThemeEvaluator(IThemeJudge judge, EvalOptions options)
             var order = themeOrder.ToList();
             var ordered = themes.OrderBy(t => order.IndexOf(t.Id) is var i and >= 0 ? i : int.MaxValue).ToList();
             var items = EvalSampler.Draw(reviews, assignments, options.ReviewsPerPolarity, options.Seed + (int)polarity);
+            if (items.Count < Math.Min(10, options.ReviewsPerPolarity))
+            {
+                // The raw data changed since the analysis (re-collected): do not pay for a meaningless evaluation.
+                throw new ThemeAnalysisException($"Only {items.Count} {polarity} reviews match assignments.json. Run the analysis again.");
+            }
+
             var judgeThemes = ordered.Select((t, i) => new JudgeTheme(i + 1, t.Title, t.Summary)).ToList();
             string IdOf(int number) => number == 0 ? EvalMetrics.None : ordered[number - 1].Id;
 
@@ -368,7 +402,8 @@ public sealed class ThemeEvaluator(IThemeJudge judge, EvalOptions options)
                 () => judge.FindMissedAsync(all, cancellationToken), a => JudgeValidator.Validate(a, all), () => calls++, cancellationToken).ConfigureAwait(false);
             models.Add(missed.Model);
 
-            polarities.Add(new PolarityEval(polarity, themes, EvalMetrics.Compute([.. themes.Select(t => t.Id)], pairs), missed.Topics));
+            var frequent = missed.Topics.Where(t => t.Reviews.Count >= options.MinMissedTopicReviews).ToList();
+            polarities.Add(new PolarityEval(polarity, themes, EvalMetrics.Compute([.. themes.Select(t => t.Id)], pairs), frequent));
         }
 
         return new EvalResult(gameName, date, analysis, string.Join(",", models), polarities);
@@ -395,7 +430,7 @@ public sealed class ThemeEvaluator(IThemeJudge judge, EvalOptions options)
     }
 
     private JudgeRequest Request(string gameName, Polarity polarity, IReadOnlyList<JudgeTheme> themes, IEnumerable<EvalItem> items) =>
-        new(gameName, polarity, themes, [.. items.Select(i => i.Text.Length <= options.ReviewMaxChars ? i.Text : i.Text[..options.ReviewMaxChars])]);
+        new(gameName, polarity, themes, [.. items.Select(i => ThemeAnalyzer.Truncate(i.Text, options.ReviewMaxChars))]);
 
     private async Task<T> CachedCallAsync<T>(
         string kind,

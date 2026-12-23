@@ -111,6 +111,8 @@ AnalyzerOptions options;
 try
 {
     options = host.Services.GetRequiredService<AnalyzerOptions>();
+    _ = host.Services.GetRequiredService<EvalOptions>();
+    _ = host.Services.GetRequiredService<IEmbeddingClient>();   // validates Embeddings:Provider
 }
 catch (OptionsValidationException ex)
 {
@@ -174,7 +176,7 @@ Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"""
       sample:           {sample.Positive.Count:N0} positive, {sample.Negative.Count:N0} negative
       to embed:         {plan.ReviewsToEmbed:N0} reviews, ~{plan.EmbeddingTokens:N0} tokens (rest cached)
       LLM calls:        up to {plan.MaxThemeCalls} naming, grouping and classifying (caps {options.MaxThemeCallsPerRun} + {options.MaxClassifierCallsPerRun} new; each retried up to {attempts}x on a bad answer)
-      estimated cost:   ~US$ {plan.EstimatedUsd} (worst case, every call retried; cached results cost nothing)
+      estimated cost:   ~US$ {plan.EstimatedUsd} (worst case: every call retried; cached results cost nothing)
     """));
 
 if (dryRun)
@@ -226,38 +228,38 @@ async Task<int> EvaluateAsync()
 {
     var evalOptions = host.Services.GetRequiredService<EvalOptions>();
     var evaluator = host.Services.GetRequiredService<ThemeEvaluator>();
-    var assignmentsFile = AnalysisJson.ReadAssignments(assignmentsPath);
-    if (!File.Exists(themesPath) || assignmentsFile is null)
-    {
-        await Console.Error.WriteLineAsync($"No themes.json or assignments.json in {analysisDirectory}. Run the analysis first.");
-        return 2;
-    }
-
-    var themesBytes = await File.ReadAllBytesAsync(themesPath, cancellation.Token);
-    if (AnalysisJson.Sha256(themesBytes) != assignmentsFile.ThemesSha256)
-    {
-        await Console.Error.WriteLineAsync("assignments.json belongs to another themes.json (theme ids change between runs). Run the analysis again.");
-        return 2;
-    }
-
-    var analysis = System.Text.Json.JsonSerializer.Deserialize(themesBytes, AnalysisJsonPublic.AnalysisResult)!;
-    var calls = evaluator.PlannedCalls;
-    var usd = calls * deepSeekAttempts() * (evalOptions.EstimatedInputTokensPerCall / 1_000_000m * options.ThemeInputPricePerMillionTokens
-        + evalOptions.EstimatedOutputTokensPerCall / 1_000_000m * options.ThemeOutputPricePerMillionTokens);
-    Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"""
-        {game.Name}: evaluating {analysis.Complaints.Count} complaints and {analysis.Praise.Count} praise themes
-          sample:         up to {evalOptions.ReviewsPerPolarity} reviews per polarity, {evalOptions.ReviewsPerCall} per judge call
-          judge calls:    up to {calls} (cap {evalOptions.MaxCallsPerRun} new; cached answers are free)
-          estimated cost: ~US$ {decimal.Round(usd, 4)} (worst case, every call retried)
-        """));
-    if (dryRun)
-    {
-        Console.WriteLine("Dry run: no call made.");
-        return 0;
-    }
-
     try
     {
+        var assignmentsFile = AnalysisJson.ReadAssignments(assignmentsPath);
+        if (!File.Exists(themesPath) || assignmentsFile is null)
+        {
+            await Console.Error.WriteLineAsync($"No themes.json or assignments.json in {analysisDirectory}. Run the analysis first.");
+            return 2;
+        }
+
+        var themesBytes = await File.ReadAllBytesAsync(themesPath, cancellation.Token);
+        if (!EvalInputs.Matches(themesBytes, assignmentsFile))
+        {
+            await Console.Error.WriteLineAsync("assignments.json belongs to another themes.json (theme ids change between runs). Run the analysis again.");
+            return 2;
+        }
+
+        var analysis = System.Text.Json.JsonSerializer.Deserialize(themesBytes, AnalysisJsonPublic.AnalysisResult)
+            ?? throw new InvalidDataException($"{themesPath} is empty.");
+        var calls = evaluator.PlannedCalls;
+        var usd = evalOptions.EstimateUsd(deepSeekAttempts(), options.ThemeInputPricePerMillionTokens, options.ThemeOutputPricePerMillionTokens);
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"""
+            {game.Name}: evaluating {analysis.Complaints.Count} complaints and {analysis.Praise.Count} praise themes
+              sample:         up to {evalOptions.ReviewsPerPolarity} reviews per polarity, {evalOptions.ReviewsPerCall} per judge call
+              judge calls:    up to {calls} (cap {evalOptions.MaxCallsPerRun} new; cached answers are free)
+              estimated cost: ~US$ {usd} (worst case: every call retried, skipped reviews asked again)
+            """));
+        if (dryRun)
+        {
+            Console.WriteLine("Dry run: no call made.");
+            return 0;
+        }
+
         var result = await evaluator.RunAsync(game.Name, analysis, sample, assignmentsFile.Assignments, assignmentsFile.ThemeOrder, cache,
             DateOnly.FromDateTime(DateTime.UtcNow), cancellation.Token);
         var outDirectory = builder.Configuration["EvalDirectory"] ?? Path.Combine("docs", "eval");
@@ -278,6 +280,11 @@ async Task<int> EvaluateAsync()
     {
         await Console.Error.WriteLineAsync($"Evaluation failed: {ex.Message} Judge answers so far are cached.");
         return 1;
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+    {
+        await Console.Error.WriteLineAsync("Cancelled. Judge answers so far are cached.");
+        return 130;
     }
 
     int deepSeekAttempts() => host.Services.GetRequiredService<DeepSeekOptions>().MaxAttempts;

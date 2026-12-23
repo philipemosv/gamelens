@@ -161,6 +161,50 @@ public sealed class EvaluationTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_MissedTopicUnderThreeReviews_IsNotReported()
+    {
+        var evaluator = new ThemeEvaluator(new FakeJudge { MissedReviews = [1, 2] }, new EvalOptions { ReviewsPerPolarity = 30, ReviewsPerCall = 10 });
+        var (sample, assignments) = Data();
+        using var cache = new AnalysisCache(_dir);
+
+        var result = await evaluator.RunAsync("Sekiro", Analysis(), sample, assignments, ThemeOrder, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken);
+
+        Assert.All(result.Polarities, p => Assert.Empty(p.Missed));
+    }
+
+    [Fact]
+    public async Task Run_ReviewsNoLongerMatchAssignments_FailsBeforeAnyCall()
+    {
+        var judge = new FakeJudge();
+        var evaluator = new ThemeEvaluator(judge, new EvalOptions { ReviewsPerPolarity = 30, ReviewsPerCall = 10 });
+        var (sample, _) = Data();
+        using var cache = new AnalysisCache(_dir);
+
+        await Assert.ThrowsAsync<ThemeAnalysisException>(() =>
+            evaluator.RunAsync("Sekiro", Analysis(), sample, new Dictionary<string, string?>(), ThemeOrder, cache, new DateOnly(2026, 12, 23), TestContext.Current.CancellationToken));
+        Assert.Equal(0, judge.Calls);
+    }
+
+    [Fact]
+    public void Inputs_AssignmentsFromAnotherThemesFile_DoNotMatch()
+    {
+        byte[] themes = [1, 2, 3];
+        var file = new AssignmentsFile(AnalysisJson.Sha256(themes), new Dictionary<string, string?>(), []);
+
+        Assert.True(EvalInputs.Matches(themes, file));
+        Assert.False(EvalInputs.Matches([1, 2, 4], file));
+    }
+
+    [Fact]
+    public void Estimate_CountsEveryRoundAndTheLargerMissedCall()
+    {
+        var options = new EvalOptions { ReviewsPerPolarity = 60, ReviewsPerCall = 20, EstimatedInputTokensPerCall = 1_000_000, EstimatedOutputTokensPerCall = 0, EstimatedMissedInputTokensPerCall = 2_000_000 };
+
+        // 6 label calls × 3 rounds × $1 + 2 missed calls × $2, all × 2 attempts.
+        Assert.Equal(44m, options.EstimateUsd(attempts: 2, inputPrice: 1m, outputPrice: 1m));
+    }
+
+    [Fact]
     public async Task Report_HasMetricsAndThemeTitles_ButNoReviewText()
     {
         var evaluator = new ThemeEvaluator(new FakeJudge(), new EvalOptions { ReviewsPerPolarity = 30, ReviewsPerCall = 10 });
@@ -182,6 +226,8 @@ public sealed class EvaluationTests : IDisposable
 
         public string ModelKey => "fake-judge";
 
+        public IReadOnlyList<int> MissedReviews { get; init; } = [1, 2, 3];
+
         public Task<JudgeAnswer> LabelAsync(JudgeRequest request, CancellationToken cancellationToken)
         {
             Calls++;
@@ -192,7 +238,7 @@ public sealed class EvaluationTests : IDisposable
         public Task<MissedTopicsAnswer> FindMissedAsync(JudgeRequest request, CancellationToken cancellationToken)
         {
             Calls++;
-            return Task.FromResult(new MissedTopicsAnswer([new("Soundtrack", "Players mention the music often.", [1, 2, 3])], "judge-1"));
+            return Task.FromResult(new MissedTopicsAnswer([new("Soundtrack", "Players mention the music often.", MissedReviews)], "judge-1"));
         }
     }
 }
