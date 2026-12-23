@@ -29,7 +29,7 @@ public sealed record ReportTotals(int Reviews, int Positive, int Negative, doubl
 /// <summary>Which reviews the themes were extracted from (a sample, not the totals).</summary>
 public sealed record ThemeAnalysis(int ReviewsAnalyzed, DateOnly From, DateOnly To);
 
-/// <param name="Id">Stable slug, so later features can track a theme over time.</param>
+/// <param name="Id">Slug of the title, unique within the report. Not stable across runs: themes are rediscovered each time (PROJECT.md §9, item 0).</param>
 /// <param name="Share">
 /// 0..1: fraction of the analysed reviews of this polarity whose <b>main</b> topic is this theme (one
 /// cluster per review). Generic clusters stay in the denominator, so shares sum to less than 1.

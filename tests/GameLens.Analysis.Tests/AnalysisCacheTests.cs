@@ -33,4 +33,21 @@ public sealed class AnalysisCacheTests : IDisposable
         Assert.Equal([1f, 2f], vector);
         Assert.False(reloaded.TryGetEmbedding("b", out _));
     }
+
+    [Fact]
+    public async Task Flush_AfterACutLine_StartsANewLine_SoTheNewVectorSurvives()
+    {
+        var path = Path.Combine(_dir, "cache", "embeddings.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "{\"key\":\"b\",\"vec", TestContext.Current.CancellationToken);
+        using (var cache = new AnalysisCache(_dir))
+        {
+            cache.AddEmbedding("c", [3f]);
+            await cache.FlushEmbeddingsAsync(TestContext.Current.CancellationToken);
+        }
+
+        using var reloaded = new AnalysisCache(_dir);
+
+        Assert.True(reloaded.TryGetEmbedding("c", out _));
+    }
 }

@@ -4,8 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="AWSSDK.BedrockRuntime" Version="4.1.100.1" />
-    <PackageVersion Include="AWSSDK.SSO" Version="4.1.100.1" />
-    <PackageVersion Include="AWSSDK.SSOOIDC" Version="4.1.100.1" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.UserSecrets" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.1" />

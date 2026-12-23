@@ -53,8 +53,10 @@ public static partial class ThemeValidator
         }
     }
 
+    /// <summary>Apostrophes are dropped, so "doesn’t" in a review and "doesn't" in the output are the same word.</summary>
     private static string[] Words(string text) =>
-        [.. WordPattern().Matches(text.ToLowerInvariant()).Select(m => m.Value)];
+        [.. WordPattern().Matches(text.ToLowerInvariant().Replace("'", "", StringComparison.Ordinal).Replace("’", "", StringComparison.Ordinal).Replace("‘", "", StringComparison.Ordinal))
+            .Select(m => m.Value)];
 
     /// <summary>Longest run of consecutive words shared by the output and any review.</summary>
     internal static int LongestCommonRun(string[] output, IEnumerable<string[]> reviews)
@@ -83,9 +85,10 @@ public static partial class ThemeValidator
         return longest;
     }
 
-    [GeneratedRegex(@"https?://|www\.|\b[a-z0-9-]+\.(com|net|org|io|gg|ru|cn)\b", RegexOptions.IgnoreCase)]
+    // A scheme, www., any domain followed by a path (t.me/x, bit.ly/x), or a bare domain on a common TLD.
+    [GeneratedRegex(@"https?://|www\.|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/\S|\b[a-z0-9-]+\.(com|net|org|io|gg|ru|cn|me|co|app|xyz|ly|tv|link|info|biz|site|online|shop|top|dev|store|gift|fun|club)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Link();
 
-    [GeneratedRegex(@"[\p{L}\p{N}']+")]
+    [GeneratedRegex(@"[\p{L}\p{N}]+")]
     private static partial Regex WordPattern();
 }

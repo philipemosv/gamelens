@@ -110,7 +110,18 @@ public sealed class DeepSeekThemeWriter(HttpClient http, DeepSeekOptions options
                     continue;
                 }
 
-                var completion = await response.Content.ReadFromJsonAsync(DeepSeekJson.Default.ChatResponse, cancellationToken).ConfigureAwait(false);
+                ChatResponse? completion;
+                try
+                {
+                    completion = await response.Content.ReadFromJsonAsync(DeepSeekJson.Default.ChatResponse, cancellationToken).ConfigureAwait(false);
+                }
+                catch (JsonException)
+                {
+                    // A 200 with an HTML page or a cut-off body: retry like any other bad answer.
+                    reason = "invalid response body";
+                    continue;
+                }
+
                 var (value, problem) = interpret(completion);
                 if (value is not null)
                 {
@@ -195,7 +206,7 @@ public sealed class DeepSeekThemeWriter(HttpClient http, DeepSeekOptions options
             return (null, "invalid json");
         }
 
-        if (parsed?.Groups is not { } groups || groups.Any(g => g.Themes is null || g.Specific is null))
+        if (parsed?.Groups is not { } groups || groups.Any(g => g?.Themes is null || g.Specific is null))
         {
             return (null, "json missing groups, themes or specific");
         }

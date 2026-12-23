@@ -2,9 +2,6 @@
 
   <ItemGroup>
     <PackageReference Include="AWSSDK.BedrockRuntime" />
-    <!-- Required by the SDK to resolve IAM Identity Center (SSO) profiles at runtime. -->
-    <PackageReference Include="AWSSDK.SSO" />
-    <PackageReference Include="AWSSDK.SSOOIDC" />
   </ItemGroup>
 
   <ItemGroup>

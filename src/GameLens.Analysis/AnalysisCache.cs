@@ -10,13 +10,14 @@ namespace GameLens.Analysis;
 /// exact input text). Editing a review, changing the length cap or switching model changes the
 /// key, so a stale result is never reused; re-running with the same input costs nothing.
 /// </summary>
-public sealed class AnalysisCache
+public sealed class AnalysisCache : IDisposable
 {
     private readonly string _embeddingsPath;
     private readonly string _themesDirectory;
     private readonly string _groupingsDirectory;
     private readonly ConcurrentDictionary<string, float[]> _embeddings;
     private readonly ConcurrentDictionary<string, bool> _newEmbeddings = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _flush = new(1, 1);
 
     public AnalysisCache(string analysisDirectory)
     {
@@ -25,6 +26,8 @@ public sealed class AnalysisCache
         _groupingsDirectory = Path.Combine(analysisDirectory, "cache", "groupings");
         _embeddings = new ConcurrentDictionary<string, float[]>(LoadEmbeddings(_embeddingsPath), StringComparer.Ordinal);
     }
+
+    public void Dispose() => _flush.Dispose();
 
     public static string Key(params string[] parts)
     {
@@ -42,22 +45,51 @@ public sealed class AnalysisCache
         }
     }
 
-    /// <summary>Appends only the new vectors. Called after each batch, so an interrupted run keeps what it paid for.</summary>
+    /// <summary>
+    /// Appends only the new vectors. Called every 100 embeddings and at the end of a run, so an
+    /// interrupted run keeps what it paid for. One writer at a time.
+    /// </summary>
     public async Task FlushEmbeddingsAsync(CancellationToken cancellationToken)
     {
-        if (_newEmbeddings.IsEmpty)
+        await _flush.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            return;
+            if (_newEmbeddings.IsEmpty)
+            {
+                return;
+            }
+
+            var keys = _newEmbeddings.Keys.Order(StringComparer.Ordinal).ToList();
+            Directory.CreateDirectory(Path.GetDirectoryName(_embeddingsPath)!);
+            var lines = keys.Select(k => JsonSerializer.Serialize(new CachedEmbedding(k, _embeddings[k]), AnalysisJson.Context.CachedEmbedding)).ToList();
+            if (EndsWithoutNewLine(_embeddingsPath))
+            {
+                // A crash cut the last line: start on a new one, or the first new vector would be glued to it and lost.
+                lines.Insert(0, "");
+            }
+
+            await File.AppendAllLinesAsync(_embeddingsPath, lines, cancellationToken).ConfigureAwait(false);
+            foreach (var key in keys)
+            {
+                _newEmbeddings.TryRemove(key, out _);
+            }
+        }
+        finally
+        {
+            _flush.Release();
+        }
+    }
+
+    private static bool EndsWithoutNewLine(string path)
+    {
+        if (!File.Exists(path) || new FileInfo(path).Length == 0)
+        {
+            return false;
         }
 
-        var keys = _newEmbeddings.Keys.Order(StringComparer.Ordinal).ToList();
-        Directory.CreateDirectory(Path.GetDirectoryName(_embeddingsPath)!);
-        var lines = keys.Select(k => JsonSerializer.Serialize(new CachedEmbedding(k, _embeddings[k]), AnalysisJson.Context.CachedEmbedding));
-        await File.AppendAllLinesAsync(_embeddingsPath, lines, cancellationToken).ConfigureAwait(false);
-        foreach (var key in keys)
-        {
-            _newEmbeddings.TryRemove(key, out _);
-        }
+        using var stream = File.OpenRead(path);
+        stream.Seek(-1, SeekOrigin.End);
+        return stream.ReadByte() != '\n';
     }
 
     public ThemeDraft? GetTheme(string key) => Read(_themesDirectory, key, AnalysisJson.Context.ThemeDraft);

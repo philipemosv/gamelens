@@ -34,4 +34,23 @@ public class ThemeValidatorTests
         Assert.NotEmpty(ThemeValidator.Validate(Draft(summary: "Players say the camera gets stuck behind walls every single time."), Reviews));
         Assert.Empty(ThemeValidator.Validate(Draft(summary: "Players say the camera gets stuck behind walls often."), Reviews));
     }
+
+    [Fact]
+    public void Validate_CopyWithCurlyApostrophesInTheReview_IsStillRejected()
+    {
+        string[] reviews = ["honestly it doesn’t matter how many times you try because the boss won’t ever let you breathe"];
+
+        var errors = ThemeValidator.Validate(Draft(summary: "It doesn't matter how many times you try because the boss wins."), reviews);
+
+        Assert.Contains(errors, e => e.Contains("copies", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Free keys at t.me/freekeys")]
+    [InlineData("Details on bit.ly/abc123")]
+    [InlineData("Visit sekiro.xyz today")]
+    public void Validate_ShortLinksAndOtherDomains_AreRejected(string summary)
+    {
+        Assert.Contains(ThemeValidator.Validate(Draft(summary: summary), Reviews), e => e.Contains("link", StringComparison.Ordinal));
+    }
 }

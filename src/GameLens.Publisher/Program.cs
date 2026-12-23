@@ -4,7 +4,7 @@ using GameLens.Core.Games;
 using GameLens.Publishing;
 
 // Publishes the public data contract from collected data. Offline: files in, files out.
-// Usage: dotnet run --project src/GameLens.Publisher -- [--data data] [--out web/public/data]
+// Usage: dotnet run --project src/GameLens.Publisher -- [--data data] [--out web/public/data] [--allow-dropping-themes]
 var dataDirectory = Option("--data", "data");
 var outputDirectory = Option("--out", Path.Combine("web", "public", "data"));
 
@@ -13,11 +13,19 @@ var games = GameCatalog.Load(Path.Combine(AppContext.BaseDirectory, GameCatalog.
 PublishResult result;
 try
 {
-    result = PublishRun.Publish(games, dataDirectory, outputDirectory);
+    result = PublishRun.Publish(games, dataDirectory, outputDirectory, args.Contains("--allow-dropping-themes", StringComparer.Ordinal));
 }
-catch (InvalidDataException ex)
+catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException)
 {
     Console.Error.WriteLine($"Invalid data, nothing published: {ex.Message}");
+    return 1;
+}
+
+if (result.WouldLoseThemes is { Count: > 0 } losing)
+{
+    Console.Error.WriteLine(
+        $"No analysis/themes.json under {dataDirectory} for {string.Join(", ", losing)}, whose published report has themes. "
+        + "Nothing published. Run the Analyzer, or pass --allow-dropping-themes to publish them as partial reports.");
     return 1;
 }
 

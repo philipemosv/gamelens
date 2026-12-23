@@ -17,7 +17,7 @@ using Microsoft.Extensions.Options;
 //   dotnet run --project src/GameLens.Analyzer -- --app 814380 --dry-run    sample + cost estimate, no calls
 //   dotnet run --project src/GameLens.Analyzer -- --app 814380              embeddings (Bedrock) + themes (DeepSeek)
 // Options: [--data data]. Needs a full collection (data/{appId}/raw). Writes data/{appId}/analysis/themes.json.
-// Credentials: AWS through an IAM Identity Center profile (aws sso login --profile gamelens);
+// Credentials: AWS through the profile "gamelens" of a least-privilege IAM user (D-028);
 // DeepSeek key through dotnet user-secrets. Neither is ever read from a file in the repository.
 
 var dryRun = args.Contains("--dry-run", StringComparer.Ordinal);
@@ -38,8 +38,15 @@ builder.Configuration.AddCommandLine(configArgs, new Dictionary<string, string>
 builder.Services.AddOptions<AnalyzerOptions>()
     .Bind(builder.Configuration.GetSection(AnalyzerOptions.SectionName))
     .Validate(o => o.Clusters >= o.ThemesPerPolarity && o.ThemesPerPolarity >= 1, "Analyzer:Clusters must be >= ThemesPerPolarity >= 1.")
-    .Validate(o => o.MinPerPolarity >= o.Clusters * 10, "Analyzer:MinPerPolarity must be at least 10 reviews per cluster.");
-builder.Services.AddOptions<DeepSeekOptions>().Bind(builder.Configuration.GetSection(DeepSeekOptions.SectionName));
+    .Validate(o => o.MinPerPolarity >= o.Clusters * 10, "Analyzer:MinPerPolarity must be at least 10 reviews per cluster.")
+    .Validate(o => o.MaxPerPolarity >= o.MinPerPolarity, "Analyzer:MaxPerPolarity must be >= MinPerPolarity.")
+    .Validate(o => o.EmbeddingRequestsPerSecond > 0 && o.EmbeddingConcurrency >= 1, "Analyzer:EmbeddingRequestsPerSecond must be > 0 and EmbeddingConcurrency >= 1.")
+    .Validate(o => o.MaxThemeCallsPerRun >= 1, "Analyzer:MaxThemeCallsPerRun must be >= 1.")
+    .ValidateOnStart();
+builder.Services.AddOptions<DeepSeekOptions>().Bind(builder.Configuration.GetSection(DeepSeekOptions.SectionName))
+    .Validate(o => o.MaxAttempts is >= 1 and <= 5, "DeepSeek:MaxAttempts must be between 1 and 5.")
+    .Validate(o => o.MaxTokens is > 0 and <= 4000 && o.GroupingMaxTokens is > 0 and <= 4000, "DeepSeek max tokens must be between 1 and 4000.")
+    .ValidateOnStart();
 builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<AnalyzerOptions>>().Value);
 builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<DeepSeekOptions>>().Value);
 builder.Services.AddSingleton(TimeProvider.System);
@@ -121,17 +128,18 @@ catch (InsufficientReviewsException ex)
 }
 
 var analysisDirectory = Path.Combine(gameDirectory, "analysis");
-var cache = new AnalysisCache(analysisDirectory);
+using var cache = new AnalysisCache(analysisDirectory);
 var analyzer = host.Services.GetRequiredService<ThemeAnalyzer>();
-var plan = analyzer.Plan(sample, cache);
+var attempts = host.Services.GetRequiredService<DeepSeekOptions>().MaxAttempts;
+var plan = analyzer.Plan(sample, cache, attempts);
 
 Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"""
     {game.Name}: window {sample.From:yyyy-MM-dd} to {sample.To:yyyy-MM-dd} ({sample.Months} months)
       eligible reviews: {sample.EligiblePositive:N0} positive, {sample.EligibleNegative:N0} negative
       sample:           {sample.Positive.Count:N0} positive, {sample.Negative.Count:N0} negative
       to embed:         {plan.ReviewsToEmbed:N0} reviews, ~{plan.EmbeddingTokens:N0} tokens (rest cached)
-      theme calls:      up to {plan.MaxThemeCalls}
-      estimated cost:   ~US$ {plan.EstimatedUsd} (worst case; cached results cost nothing)
+      theme calls:      up to {plan.MaxThemeCalls} (cap {options.MaxThemeCallsPerRun} new; each retried up to {attempts}x on a bad answer)
+      estimated cost:   ~US$ {plan.EstimatedUsd} (worst case, every call retried; cached results cost nothing)
     """));
 
 if (dryRun)

@@ -147,6 +147,37 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_MoreNewThemeCallsThanTheCap_StopsBeforeTheNextCall()
+    {
+        _options.MaxThemeCallsPerRun = 3;
+
+        await Assert.ThrowsAsync<CostLimitExceededException>(RunAsync);
+
+        Assert.Equal(3, _writer.Calls);
+    }
+
+    [Fact]
+    public async Task Run_FullyCached_IsNotStoppedByALowCap()
+    {
+        await RunAsync();
+        _options.MaxThemeCallsPerRun = 1;
+
+        var result = await RunAsync();
+
+        Assert.NotEmpty(result.Complaints);
+    }
+
+    [Fact]
+    public void Plan_EstimateIncludesTheWritersRetries()
+    {
+        var cache = new AnalysisCache(_dir);
+        var once = Analyzer().Plan(Sample(), cache, attemptsPerCall: 1);
+        var thrice = Analyzer().Plan(Sample(), cache, attemptsPerCall: 3);
+
+        Assert.True(thrice.EstimatedUsd > once.EstimatedUsd);
+    }
+
+    [Fact]
     public async Task Run_NoSpecificCluster_Fails()
     {
         _writer.AllGeneric = true;

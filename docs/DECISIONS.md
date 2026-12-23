@@ -191,6 +191,14 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **Result on Sekiro:** complaints became 3 distinct themes (unfair parry difficulty 47%, no build variety 33%, PC launch and controller issues 11%, which was hidden before); praise became one theme (combat mastery 76%) because every other praise cluster was generic or a meme. Fewer than 3 themes are published when that is what the data says.
 - **Risk:** over-merging into an umbrella theme inflates one share. To be measured on the labelled set (eval). A fixed taxonomy (PROJECT.md §9 item 0) is the long-term answer.
 
+### D-031: Fixes from the stage 3 pre-PR review (reviewer subagent)
+- **Publisher never silently drops themes:** if a published report has themes and `analysis/themes.json` is missing, nothing is written, unless `--allow-dropping-themes` is passed. Same idea as D-022's all-or-nothing for games. A `themes.json` without its required fields is invalid data.
+- **The theme-call cap counts new calls at run time**, so a fully cached re-run is never blocked; it stops before the call that would pass the cap. The cost estimate now multiplies by `DeepSeek:MaxAttempts` (1-5), a true worst case: ~US$ 0.08 for Sekiro, still cents. Amends D-026.
+- **Embeddings are flushed every 100**, one writer at a time, and a line cut by a crash no longer swallows the next one. A kill loses at most 100 paid vectors.
+- **Copy check ignores apostrophes** (`doesn’t` = `doesn't`); **link check** also catches `t.me/x`, `bit.ly/x` and more TLDs. Cached theme text is re-validated, so stricter rules apply to it too (the Sekiro cache still passed: 0 new calls). Amends D-027.
+- **A 200 response that is not JSON, or a null group, is retried** instead of crashing the run.
+- Startup validation of Analyzer and DeepSeek options; unused SSO packages removed (D-028 uses an IAM user); a theme `id` is documented as not stable across runs.
+
 ### AI mistakes and fixes (stage 3)
 - **Assumed the documented Titan quota (6,000 requests/min) applied to this account.** It was throttled twice; pacing and long pauses were added (D-029).
 - **Recommended IAM Identity Center before checking the account plan.** On a Free plan account it needs an irreversible upgrade; switched to a least-privilege IAM user after reading the docs (D-028).

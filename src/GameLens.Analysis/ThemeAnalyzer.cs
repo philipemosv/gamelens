@@ -40,7 +40,10 @@ public sealed class AnalyzerOptions
     /// <summary>Hard cap: the run aborts before any call if new embeddings would exceed it.</summary>
     public long MaxEmbeddingTokensPerRun { get; set; } = 2_000_000;
 
-    /// <summary>Hard cap on theme-writer calls not already cached.</summary>
+    /// <summary>
+    /// Hard cap on theme-writer calls not already cached, checked before each call. Each call may
+    /// be retried by the writer (DeepSeek:MaxAttempts), which the cost estimate includes.
+    /// </summary>
     public int MaxThemeCallsPerRun { get; set; } = 30;
 
     /// <summary>US$ per 1M tokens, for the estimate only (Titan V2, us-east-1, on-demand).</summary>
@@ -88,7 +91,8 @@ public sealed partial class ThemeAnalyzer(
     private const int EstimatedGroupingInputTokens = 1_500;
     private const int EstimatedGroupingOutputTokens = 1_000;
 
-    public AnalysisPlan Plan(ReviewSample sample, AnalysisCache cache)
+    /// <param name="attemptsPerCall">Most requests the writer may send per call (its retries), for a true worst case.</param>
+    public AnalysisPlan Plan(ReviewSample sample, AnalysisCache cache, int attemptsPerCall = 1)
     {
         var missing = All(sample).Where(r => !cache.TryGetEmbedding(EmbeddingKey(r), out _)).ToList();
         var tokens = missing.Sum(r => (long)EstimateTokens(r.Text));
@@ -97,9 +101,9 @@ public sealed partial class ThemeAnalyzer(
         var themeCalls = namingCalls + groupingCalls;
 
         var usd = tokens / 1_000_000m * options.EmbeddingPricePerMillionTokens
-            + namingCalls * (EstimatedThemeInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
+            + attemptsPerCall * namingCalls * (EstimatedThemeInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
                 + EstimatedThemeOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens)
-            + groupingCalls * (EstimatedGroupingInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
+            + attemptsPerCall * groupingCalls * (EstimatedGroupingInputTokens / 1_000_000m * options.ThemeInputPricePerMillionTokens
                 + EstimatedGroupingOutputTokens / 1_000_000m * options.ThemeOutputPricePerMillionTokens);
         return new AnalysisPlan(sample, missing.Count, tokens, themeCalls, decimal.Round(usd, 4));
     }
@@ -113,14 +117,9 @@ public sealed partial class ThemeAnalyzer(
                 $"{plan.EmbeddingTokens:N0} embedding tokens exceed Analyzer:MaxEmbeddingTokensPerRun ({options.MaxEmbeddingTokensPerRun:N0})."));
         }
 
-        if (plan.MaxThemeCalls > options.MaxThemeCallsPerRun)
-        {
-            throw new CostLimitExceededException(string.Create(CultureInfo.InvariantCulture,
-                $"Up to {plan.MaxThemeCalls} theme calls exceed Analyzer:MaxThemeCallsPerRun ({options.MaxThemeCallsPerRun})."));
-        }
-
         await EmbedMissingAsync(plan.Sample, cache, cancellationToken).ConfigureAwait(false);
 
+        _newThemeCalls = 0;
         var themeCalls = 0;
         var models = new SortedSet<string>(StringComparer.Ordinal);
         async Task<List<AnalysedTheme>> ThemesFor(Polarity polarity, IReadOnlyList<SampledReview> reviews)
@@ -169,9 +168,16 @@ public sealed partial class ThemeAnalyzer(
                 using var lease = await limiter.AcquireAsync(1, ct).ConfigureAwait(false);
                 var embedding = await embeddings.EmbedAsync(review.Text, ct).ConfigureAwait(false);
                 cache.AddEmbedding(EmbeddingKey(review), embedding.Vector);
-                if (Interlocked.Increment(ref done) % 250 == 0)
+                var count = Interlocked.Increment(ref done);
+                if (count % 100 == 0)
                 {
-                    LogEmbeddingProgress(done, missing.Count);
+                    // A kill or power cut loses at most the last 100 paid vectors.
+                    await cache.FlushEmbeddingsAsync(ct).ConfigureAwait(false);
+                }
+
+                if (count % 250 == 0)
+                {
+                    LogEmbeddingProgress(count, missing.Count);
                 }
             }).ConfigureAwait(false);
         }
@@ -217,10 +223,17 @@ public sealed partial class ThemeAnalyzer(
             var request = new ThemeRequest(gameName, polarity, representatives);
 
             var key = AnalysisCache.Key([PromptVersion, writer.ModelKey, gameName, polarity.ToString(), .. representatives]);
+            // Cached text is checked again: validation rules may have become stricter since it was saved.
             var draft = cache.GetTheme(key);
+            if (draft is not null && ThemeValidator.Validate(draft, representatives).Count > 0)
+            {
+                draft = null;
+            }
+
             if (draft is null)
             {
                 calls++;
+                CountNewCall();
                 draft = await writer.DescribeAsync(request, cancellationToken).ConfigureAwait(false);
                 var errors = ThemeValidator.Validate(draft, representatives);
                 if (errors.Count > 0)
@@ -311,6 +324,7 @@ public sealed partial class ThemeAnalyzer(
         if (grouping is null)
         {
             calls = 1;
+            CountNewCall();
             grouping = await writer.GroupAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
@@ -327,6 +341,17 @@ public sealed partial class ThemeAnalyzer(
         }
 
         return (grouping, calls);
+    }
+
+    private int _newThemeCalls;
+
+    private void CountNewCall()
+    {
+        if (++_newThemeCalls > options.MaxThemeCallsPerRun)
+        {
+            throw new CostLimitExceededException(string.Create(CultureInfo.InvariantCulture,
+                $"More than Analyzer:MaxThemeCallsPerRun ({options.MaxThemeCallsPerRun}) new theme calls; stopped before the next one."));
+        }
     }
 
     private string EmbeddingKey(SampledReview review) => AnalysisCache.Key(embeddings.ModelKey, review.Text);

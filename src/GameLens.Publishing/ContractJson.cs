@@ -38,9 +38,18 @@ public static class ContractJson
         ?? throw new InvalidDataException("monthly.json is empty.");
 
     /// <summary>Reads the analyzer's data/{appId}/analysis/themes.json.</summary>
-    public static AnalysisResult ReadAnalysis(Stream stream) =>
-        JsonSerializer.Deserialize(stream, Context.AnalysisResult)
-        ?? throw new InvalidDataException("themes.json is empty.");
+    public static AnalysisResult ReadAnalysis(Stream stream)
+    {
+        var analysis = JsonSerializer.Deserialize(stream, Context.AnalysisResult)
+            ?? throw new InvalidDataException("themes.json is empty.");
+        if (analysis.ReviewsAnalyzed <= 0 || analysis.From == default || analysis.To < analysis.From
+            || analysis.Complaints is null || analysis.Praise is null)
+        {
+            throw new InvalidDataException("themes.json is missing reviewsAnalyzed, from/to or the theme lists.");
+        }
+
+        return analysis;
+    }
 
     public static ReportDocument ReadReport(Stream stream) =>
         JsonSerializer.Deserialize(stream, Context.ReportDocument)

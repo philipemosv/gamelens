@@ -166,6 +166,26 @@ public class DeepSeekThemeWriterTests
         Assert.Equal(2, handler.Bodies.Count);
     }
 
+    [Fact]
+    public async Task Describe_ResponseBodyThatIsNotJson_IsRetried()
+    {
+        var (writer, handler) = Create(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>busy</html>") }, Ok(Completion(Good)));
+
+        await writer.DescribeAsync(Request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, handler.Bodies.Count);
+    }
+
+    [Fact]
+    public async Task Group_NullGroup_IsRetried()
+    {
+        var (writer, handler) = Create(Ok(Completion("""{"groups":[null]}""")), Ok(Completion(GoodGrouping)));
+
+        await writer.GroupAsync(Grouping, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, handler.Bodies.Count);
+    }
+
     private sealed class FakeHandler(IEnumerable<HttpResponseMessage> responses) : HttpMessageHandler
     {
         private readonly Queue<HttpResponseMessage> _responses = new(responses);
