@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Lambda functions (managed runtime dotnet10, arm64). Published by `dotnet publish -r linux-arm64`
+       and shipped as a zip by the GameLensPipeline CDK stack. -->
+  <PropertyGroup>
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Amazon.Lambda.Core" />
+    <PackageReference Include="Amazon.Lambda.Serialization.SystemTextJson" />
+    <PackageReference Include="Amazon.Lambda.SQSEvents" />
+    <PackageReference Include="AWSSDK.S3" />
+    <PackageReference Include="AWSSDK.SimpleSystemsManagement" />
+    <PackageReference Include="AWSSDK.SQS" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameLens.Bedrock\GameLens.Bedrock.csproj" />
+    <ProjectReference Include="..\GameLens.DeepSeek\GameLens.DeepSeek.csproj" />
+    <ProjectReference Include="..\GameLens.Pipeline\GameLens.Pipeline.csproj" />
+    <ProjectReference Include="..\GameLens.Steam\GameLens.Steam.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\games.json" Link="games.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GameLens.Functions.Tests" />
+  </ItemGroup>
+
+</Project>

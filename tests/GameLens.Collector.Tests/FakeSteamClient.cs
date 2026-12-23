@@ -67,7 +67,8 @@ internal sealed class FakeSteamClient : ISteamReviewClient
     public int HoldUntilInFlight { get; set; }
 
     public async Task<ReviewPage> GetPageAsync(
-        SteamAppId appId, DateRange range, string cursor, CancellationToken cancellationToken, int pageSize = ISteamReviewClient.FullPageSize)
+        SteamAppId appId, DateRange range, string cursor, CancellationToken cancellationToken, int pageSize = ISteamReviewClient.FullPageSize,
+        ReviewKind kind = ReviewKind.All)
     {
         var month = range.MonthKey;
         Calls.Enqueue((month, cursor));

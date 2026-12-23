@@ -51,6 +51,18 @@ public static class ContractJson
         return analysis;
     }
 
+    public static GameIndexDocument ReadIndex(Stream stream)
+    {
+        var index = JsonSerializer.Deserialize(stream, Context.GameIndexDocument)
+            ?? throw new InvalidDataException("games.json is empty.");
+        if (index.SchemaVersion != ReportBuilder.SchemaVersion || index.Games is null)
+        {
+            throw new InvalidDataException($"games.json has schema {index.SchemaVersion}; expected {ReportBuilder.SchemaVersion}.");
+        }
+
+        return index;
+    }
+
     public static ReportDocument ReadReport(Stream stream) =>
         JsonSerializer.Deserialize(stream, Context.ReportDocument)
         ?? throw new InvalidDataException("Report is empty.");

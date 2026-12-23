@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.CloudFormation" />
+    <PackageReference Include="AWSSDK.S3" />
+    <PackageReference Include="AWSSDK.SQS" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameLens.Pipeline\GameLens.Pipeline.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\games.json" Link="games.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

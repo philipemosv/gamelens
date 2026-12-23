@@ -32,12 +32,17 @@ public static class ReportBuilder
             Monthly: [.. series.Months.Select(m => new MonthPoint(m.Month, m.Positive, m.Negative, m.Partial ? true : null))]);
     }
 
-    public static GameIndexDocument BuildIndex(IEnumerable<ReportDocument> reports) =>
-        new(SchemaVersion,
-            [.. reports
-                .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(r => r.AppId)
-                .Select(r => new GameIndexEntry(r.AppId, r.Name, r.Totals.Reviews, r.Totals.PositivePercent, ReportPath(r.AppId)))]);
+    public static GameIndexDocument BuildIndex(IEnumerable<ReportDocument> reports) => Sorted(reports.Select(IndexEntry));
+
+    /// <summary>The index with this report's entry added or replaced; other games are kept as they are.</summary>
+    public static GameIndexDocument MergeIndex(GameIndexDocument? current, ReportDocument report) =>
+        Sorted((current?.Games ?? []).Where(e => e.AppId != report.AppId).Append(IndexEntry(report)));
+
+    private static GameIndexEntry IndexEntry(ReportDocument r) =>
+        new(r.AppId, r.Name, r.Totals.Reviews, r.Totals.PositivePercent, ReportPath(r.AppId));
+
+    private static GameIndexDocument Sorted(IEnumerable<GameIndexEntry> entries) =>
+        new(SchemaVersion, [.. entries.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.AppId)]);
 
     public static string ReportPath(uint appId) => $"reports/{appId}.json";
 

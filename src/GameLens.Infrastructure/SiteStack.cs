@@ -16,6 +16,9 @@ namespace GameLens.Infrastructure;
 /// </summary>
 public sealed class SiteStack : Stack
 {
+    /// <summary>Read by the pipeline stack, which publishes reports under data/ (D-040).</summary>
+    public IBucket Bucket { get; }
+
     public SiteStack(Construct scope, string id, IStackProps? props = null)
         : base(scope, id, props)
     {
@@ -28,6 +31,8 @@ public sealed class SiteStack : Stack
             // The build can be uploaded again at any time. Empty the bucket before `cdk destroy`.
             RemovalPolicy = RemovalPolicy.DESTROY,
         });
+
+        Bucket = bucket;
 
         var rewrite = new Function(this, "SpaRewrite", new FunctionProps
         {
@@ -104,10 +109,12 @@ public sealed class SiteStack : Stack
             Actions = ["s3:PutObject"],
             Resources = [bucket.ArnForObjects("*")],
         }));
-        // Only data files are ever removed; hashed files stay for visitors with an old page open.
+        // data/ belongs to the analysis pipeline (D-040). Nothing is ever deleted by CI: hashed
+        // files stay for visitors with an old page open.
         deployRole.AddToPolicy(new PolicyStatement(new PolicyStatementProps
         {
-            Actions = ["s3:DeleteObject"],
+            Effect = Effect.DENY,
+            Actions = ["s3:PutObject"],
             Resources = [bucket.ArnForObjects("data/*")],
         }));
         distribution.GrantCreateInvalidation(deployRole);
