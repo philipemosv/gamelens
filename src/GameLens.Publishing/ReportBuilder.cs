@@ -1,3 +1,4 @@
+using GameLens.Core.Analysis;
 using GameLens.Core.Games;
 using GameLens.Core.Reviews;
 
@@ -9,7 +10,8 @@ public static class ReportBuilder
     public const int SchemaVersion = 1;
     public const string Language = "english";
 
-    public static ReportDocument Build(Game game, MonthlySeries series)
+    /// <param name="analysis">Themes from the analyzer, or null: the report is then partial.</param>
+    public static ReportDocument Build(Game game, MonthlySeries series, AnalysisResult? analysis = null)
     {
         EnsureContiguous(game, series.Months);
         var positive = series.Months.Sum(m => m.Positive);
@@ -24,9 +26,9 @@ public static class ReportBuilder
             game.ReviewsSince,
             game.ReleaseDate,
             new ReportTotals(positive + negative, positive, negative, Percent(positive, positive + negative)),
-            Analysis: null,
-            Complaints: [],
-            Praise: [],
+            Analysis: analysis is null ? null : new ThemeAnalysis(analysis.ReviewsAnalyzed, analysis.From, analysis.To),
+            Complaints: ToThemes(analysis?.Complaints),
+            Praise: ToThemes(analysis?.Praise),
             Monthly: [.. series.Months.Select(m => new MonthPoint(m.Month, m.Positive, m.Negative, m.Partial ? true : null))]);
     }
 
@@ -38,6 +40,9 @@ public static class ReportBuilder
                 .Select(r => new GameIndexEntry(r.AppId, r.Name, r.Totals.Reviews, r.Totals.PositivePercent, ReportPath(r.AppId)))]);
 
     public static string ReportPath(uint appId) => $"reports/{appId}.json";
+
+    private static List<Theme> ToThemes(IReadOnlyList<AnalysedTheme>? themes) =>
+        themes is null ? [] : [.. themes.Select(t => new Theme(t.Id, t.Title, t.Summary, t.Share))];
 
     /// <summary>
     /// The chart places months by position: a missing month would silently join its neighbours

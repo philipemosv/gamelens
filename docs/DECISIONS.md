@@ -139,6 +139,78 @@ Important:
 
 Minor: a tap on the chart selects the month under the finger (`pointerdown`); year labels thin out on narrow screens; the partial month no longer sets the % axis (its marker is clamped); Enter with nothing highlighted does nothing; clicking the search field reopens the list; a live region announces the number of matches; page titles reset per state; tests for the index cache, out-of-order report loads (checked by breaking the guard and watching the test fail) and the search page; Prettier check in CI.
 
+## 2026-12-23 · Stage 3
+
+### D-023: Theme writer is DeepSeek, behind `IThemeWriter`; embeddings stay on Bedrock
+- **Change to the brief:** the LLM that names themes is the DeepSeek API (`deepseek-flash`), not Claude Haiku on Bedrock. Embeddings stay on Bedrock (Titan Text Embeddings V2), so IAM, Bedrock and budgets are still exercised.
+- **Honest reason:** the owner already has prepaid DeepSeek credit, and the provider is swappable. Not cost: per run both are cents (DeepSeek Flash ~$0.05; Claude Haiku would be in the same range).
+- DeepSeek has no embeddings API, so it cannot replace Titan.
+- **Data leaves AWS:** DeepSeek's privacy policy says data is processed in the PRC and may be used for training (opt-out available). Accepted by the owner: only public review text is sent, never author ids.
+- `deepseek-flash` is a moving alias; the model id each response reports is stored in `themes.json`.
+- Bedrock implementation of `IThemeWriter` (Claude via Converse, or DeepSeek on Bedrock): a follow-up option, not built.
+
+### D-024: Pipeline: adaptive window, sample, k-means, specific clusters only
+- **Filter:** at least 80 characters, at least 50% letters (drops ASCII art), whitespace collapsed, capped at 2,000 characters, duplicates removed by a normalized-text key.
+- **Adaptive window:** starts at the last 12 months and grows backwards until each polarity has at least 500 eligible reviews. Sekiro: 12 months had only 298 negative reviews; the window became 19 months (524). The actual dates go to `analysis.from/to`. Not enough in the whole history → the run fails instead of publishing weak themes.
+- **Sample:** seeded uniform, up to 2,000 per polarity (no month stratification: uniform sampling is already proportional).
+- **Clustering:** k-means++ with a fixed seed, 5 restarts, lowest inertia; k = 10 per polarity, fixed (no automatic k selection). Titan vectors are 512-d and normalized, so Euclidean distance ranks like cosine.
+- **Naming:** largest clusters first; the 15 reviews closest to the centre (≤600 chars each) go to the theme writer, which also answers `specific: true/false`. Generic clusters ("great game", memes) are dropped. Specific names are then grouped (D-030) and the 3 largest groups per polarity are published.
+
+### D-025: Share means "main topic of", and generic reviews stay in the denominator
+- Amends D-018. k-means gives each review one cluster, so `share` = reviews whose **main** topic is the theme ÷ analysed reviews of that polarity. Reviews that mention several topics count once.
+- Generic clusters stay in the denominator, so shares sum to less than 1 and are never inflated.
+- The UI shows "Main topic of about 1 in 4 analysed negative reviews (24%)" (approved by the owner). No schema bump: field and type unchanged.
+- Amended after the pre-PR review: "1 in N" rounds large shares to "1 in 1" (read as "all"). Now: below 35% "about 1 in N"; from 35% the nearest fraction with denominator up to 5 (76% → "about 3 in 4", 42% → "about 2 in 5"); from 90% "nearly all". The exact percentage is always shown. Chosen by the owner.
+
+### D-026: Caches keyed by content, cost caps checked before any call
+- Embedding cache key = SHA-256 of model id, dimensions, normalization and the exact cleaned text; theme cache key = prompt version, writer settings, game, polarity and the representative texts. An edited review or a changed setting is recomputed; re-runs with the same input cost nothing. Embeddings are flushed even when a run fails, so nothing paid for is lost.
+- `--dry-run` prints window, sample, tokens and a worst-case US$ estimate without any call. Hard caps (`MaxEmbeddingTokensPerRun`, `MaxThemeCallsPerRun`) abort before the first call. DeepSeek thinking mode is disabled (on by default and billed); `max_tokens` 500.
+- `themes.json` is written only when the whole run succeeds; the Publisher reads it and never calls a network.
+
+### D-027: LLM output is untrusted
+- Reviews are sent as a JSON array between `<reviews>` tags; the system prompt says they are data, not instructions.
+- Every answer is validated: title ≤60 and summary ≤200 characters, no links, no markup or line breaks, and no run of 8+ words copied from a review (the Steam terms on excerpts are still unchecked). Invalid, blank or truncated answers are retried (max 3); 401/402 fail at once.
+- Text is rendered by interpolation only (D-019). The Git diff of the published report is the human review before anything goes live.
+
+### D-028: AWS access through a least-privilege IAM user, not Identity Center (for now)
+- The plan was IAM Identity Center. The owner's account is on the **Free plan** of the new AWS account experience, where Identity Center and Organizations require upgrading to the Paid plan and activating "advanced features", which is **irreversible** and removes the spend limit.
+- Decision: stay on the Free plan, which cannot charge beyond its credits, and use an IAM user `gamelens-analyzer` whose only permission is `bedrock:InvokeModel` on the Titan V2 model ARN. Verified: Titan works; `s3:ListAllMyBuckets` is denied.
+- Cost of the choice: a long-lived access key in `~/.aws/credentials` (outside the repo). Delete it at the end of the stage; revisit at stage 4, where GitHub Actions will use OIDC (no keys).
+- The DeepSeek key lives in `dotnet user-secrets`, entered with `read -s` so it never reaches shell history.
+
+### D-029: Embedding calls are paced
+- The first real run was throttled ("Too many requests") after ~67 calls in 10 s at concurrency 4. The documented quota is 6,000/min; new and Free plan accounts get much less.
+- Second run at 2 calls/s with adaptive retries: 983 more embeddings in ~8 minutes, then throttled again; a single call 20 s later worked, so the account quota is per minute and below 120 requests/min (the IAM user cannot read Service Quotas; the owner can check it in the console).
+- Now: token bucket at **1 call/s**, concurrency 2, SDK adaptive retry mode (up to 8 retries), and when the SDK still gives up on throttling, the Titan client pauses 30 s, 60 s, then 120 s before failing. The architect review had called a token bucket unnecessary; reality said otherwise. Every paid embedding was kept by the cache across the failed runs.
+
+### D-030: Near-duplicate themes are grouped by the LLM, not by an embedding threshold
+- **Problem:** on Sekiro the top 3 praise themes all said "hard but rewarding combat", and two complaints overlapped. k-means splits one dominant topic into several clusters.
+- **Tried first: cosine similarity of title + summary embeddings.** Measured on the real names: same-topic pairs scored 0.64-0.81, merely related pairs 0.63-0.75, unrelated 0.32. The ranges overlap, so no threshold works; the guessed 0.85 merged nothing. Removed.
+- **Now:** after naming every cluster, one extra call per polarity gets the specific names (index, title, summary, size) as data and returns groups. The prompt says to merge only the *same* complaint or praise, not the same area of the game, with a counter-example. Groups of 2+ get a new title and summary; a single theme keeps its text. A group may be marked generic, which drops it from publication but keeps it in the share denominator.
+- **Checked in code, not trusted:** every theme exactly once (a theme left out is an error, never a silent drop), no unknown index or empty group, merged text passes the D-027 rules against the reviews of all merged clusters. Checked inside the writer's retry loop and again in the analyzer, also for cached answers.
+- Grouping uses temperature 0 and its own `max_tokens` (1,500: 500 would truncate several merged texts). Cache key: prompt version, settings, game, polarity and the ordered names and sizes. Cost: 2 calls per run, under US$ 0.01.
+- **Result on Sekiro:** complaints became 3 distinct themes (unfair parry difficulty 47%, no build variety 33%, PC launch and controller issues 11%, which was hidden before); praise became one theme (combat mastery 76%) because every other praise cluster was generic or a meme. Fewer than 3 themes are published when that is what the data says.
+- **Risk:** over-merging into an umbrella theme inflates one share. To be measured on the labelled set (eval). A fixed taxonomy (PROJECT.md §9 item 0) is the long-term answer.
+
+### D-031: Fixes from the stage 3 pre-PR review (reviewer subagent)
+- **Publisher never silently drops themes:** if a published report has themes and `analysis/themes.json` is missing, nothing is written, unless `--allow-dropping-themes` is passed. Same idea as D-022's all-or-nothing for games. A `themes.json` without its required fields is invalid data.
+- **The theme-call cap counts new calls at run time**, so a fully cached re-run is never blocked; it stops before the call that would pass the cap. The cost estimate now multiplies by `DeepSeek:MaxAttempts` (1-5), a true worst case: ~US$ 0.08 for Sekiro, still cents. Amends D-026.
+- **Embeddings are flushed every 100**, one writer at a time, and a line cut by a crash no longer swallows the next one. A kill loses at most 100 paid vectors.
+- **Copy check ignores apostrophes** (`doesn’t` = `doesn't`); **link check** also catches `t.me/x`, `bit.ly/x` and more TLDs. Cached theme text is re-validated, so stricter rules apply to it too (the Sekiro cache still passed: 0 new calls). Amends D-027.
+- **A 200 response that is not JSON, or a null group, is retried** instead of crashing the run.
+- From the Claude PR review: corrupt cached theme or grouping files are a cache miss; Analyzer reports data and I/O errors without a stack trace; truncation never splits an emoji; the call budget is per run, not analyzer state. **Not adopted:** hashing the prompt text into the cache key. It would re-pay every cached call now and tie the key to whitespace edits; instead, the rule is to bump `theme-v1` / `consolidate-v1` whenever a prompt changes.
+- Startup validation of Analyzer and DeepSeek options; unused SSO packages removed (D-028 uses an IAM user); a theme `id` is documented as not stable across runs.
+
+### AI mistakes and fixes (stage 3)
+- **Assumed the documented Titan quota (6,000 requests/min) applied to this account.** It was throttled twice; pacing and long pauses were added (D-029).
+- **Recommended IAM Identity Center before checking the account plan.** On a Free plan account it needs an irreversible upgrade; switched to a least-privilege IAM user after reading the docs (D-028).
+- **Invented a `JsonSourceGenerationOptions(Encoder = ...)` property** that does not exist; caught before compiling and removed.
+- **Lowered the default embedding rate without updating test options**, so the analyzer tests took minutes; tests now set their own rate.
+- **Wrote the AWS client fake as a sealed `DispatchProxy`**, which .NET rejects; rewrote it as a plain proxy with separate state.
+- **Read the user-secrets file with plain UTF-8**; .NET writes it with a BOM. Only my check script was affected.
+- **Guessed a similarity threshold (0.85) for merging themes** without measuring; it merged nothing. Measured the real scores, found they overlap, and replaced the approach (D-030).
+- **Told the owner he was on the AWS console** when the screenshot showed the AWS Builder ID profile page, which is not an AWS account; corrected after the next screenshot.
+
 ### AI mistakes and fixes (stage 2)
 - **Ran `cat > file` with no input**: the shell waited for stdin and the session hung. Stopped the task; checked that the edits before it were applied.
 - **First chart idea put volume bars and % positive on the same plot with two y axes.** Changed to two stacked charts before writing code (D-020).

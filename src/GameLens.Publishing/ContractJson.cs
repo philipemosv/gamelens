@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using GameLens.Core.Analysis;
 using GameLens.Core.Reviews;
 
 namespace GameLens.Publishing;
@@ -9,6 +10,7 @@ namespace GameLens.Publishing;
 [JsonSerializable(typeof(ReportDocument))]
 [JsonSerializable(typeof(GameIndexDocument))]
 [JsonSerializable(typeof(MonthlySeries))]
+[JsonSerializable(typeof(AnalysisResult))]
 internal sealed partial class ContractJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -34,6 +36,20 @@ public static class ContractJson
     public static MonthlySeries ReadSeries(Stream stream) =>
         JsonSerializer.Deserialize(stream, Context.MonthlySeries)
         ?? throw new InvalidDataException("monthly.json is empty.");
+
+    /// <summary>Reads the analyzer's data/{appId}/analysis/themes.json.</summary>
+    public static AnalysisResult ReadAnalysis(Stream stream)
+    {
+        var analysis = JsonSerializer.Deserialize(stream, Context.AnalysisResult)
+            ?? throw new InvalidDataException("themes.json is empty.");
+        if (analysis.ReviewsAnalyzed <= 0 || analysis.From == default || analysis.To < analysis.From
+            || analysis.Complaints is null || analysis.Praise is null)
+        {
+            throw new InvalidDataException("themes.json is missing reviewsAnalyzed, from/to or the theme lists.");
+        }
+
+        return analysis;
+    }
 
     public static ReportDocument ReadReport(Stream stream) =>
         JsonSerializer.Deserialize(stream, Context.ReportDocument)

@@ -1,7 +1,7 @@
 import { Component, input } from '@angular/core';
 
 import { Report, Theme } from '../data/contract';
-import { formatDate, formatInteger } from '../shared/format';
+import { formatDate, formatInteger, formatShare } from '../shared/format';
 
 /**
  * "Complaints" and "Praise", three themes each. Theme text will come from an LLM (stage 3):
@@ -26,7 +26,7 @@ import { formatDate, formatInteger } from '../shared/format';
                 <li>
                   <h3>{{ theme.title }}</h3>
                   <p>{{ theme.summary }}</p>
-                  <p class="share">{{ share(theme) }} of analysed {{ column.polarity }} reviews</p>
+                  <p class="share">{{ share(theme, column.polarity) }}</p>
                 </li>
               }
             </ol>
@@ -108,7 +108,7 @@ export class ThemeColumns {
     { id: 'praise-title', title: 'Praise', polarity: 'positive', themes: this.report().praise },
   ];
 
-  protected share = (theme: Theme) => `${Math.round(theme.share * 100)}%`;
+  protected share = (theme: Theme, polarity: string) => formatShare(theme.share, polarity);
   protected date = formatDate;
   protected int = formatInteger;
 }

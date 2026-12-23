@@ -1,0 +1,293 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace GameLens.Analysis.Tests;
+
+public sealed partial class ThemeAnalyzerTests : IDisposable
+{
+    private static readonly int[] TopicSizes = [40, 30, 20, 10];
+
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "gamelens-analyzer-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeEmbeddings _embeddings = new();
+    private readonly FakeWriter _writer = new();
+    private readonly AnalyzerOptions _options = new() { Clusters = 4, ThemesPerPolarity = 3, Seed = 5, EmbeddingRequestsPerSecond = 10_000, EmbeddingConcurrency = 4 };
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_dir))
+        {
+            Directory.Delete(_dir, recursive: true);
+        }
+    }
+
+    /// <summary>Negative topics 0..3 and positive topics 4..7, sized 40/30/20/10. Topics 0 and 4 are generic.</summary>
+    private static ReviewSample Sample()
+    {
+        var id = 0;
+        List<SampledReview> Make(bool up, int firstTopic) =>
+            [.. TopicSizes.SelectMany((size, t) => Enumerable.Range(0, size).Select(_ =>
+                new SampledReview((++id).ToString("D5", CultureInfo.InvariantCulture), up, TestData.Now,
+                    $"Review {id} is mostly about topic-{firstTopic + t} and explains it in a few sentences of detail.")))];
+        var negative = Make(false, 0);
+        var positive = Make(true, 4);
+        return new ReviewSample(new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 15), 12, 100, 100, positive, negative);
+    }
+
+    private ThemeAnalyzer Analyzer() => new(_embeddings, _writer, _options, NullLogger<ThemeAnalyzer>.Instance);
+
+    private async Task<Core.Analysis.AnalysisResult> RunAsync()
+    {
+        var cache = new AnalysisCache(_dir);
+        var analyzer = Analyzer();
+        return await analyzer.RunAsync("Sekiro", analyzer.Plan(Sample(), cache), cache, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_PublishesTheLargestSpecificClusters_AndSkipsGenericOnes()
+    {
+        var result = await RunAsync();
+
+        Assert.Equal(["Topic 1", "Topic 2", "Topic 3"], result.Complaints.Select(t => t.Title));
+        Assert.Equal(["Topic 5", "Topic 6", "Topic 7"], result.Praise.Select(t => t.Title));
+        Assert.Equal("topic-1", result.Complaints[0].Id);
+    }
+
+    [Fact]
+    public async Task Run_ShareKeepsGenericReviewsInTheDenominator()
+    {
+        var result = await RunAsync();
+
+        // 30 of 100 negative reviews, not 30 of the 60 in specific clusters.
+        Assert.Equal([0.3, 0.2, 0.1], result.Complaints.Select(t => t.Share));
+        Assert.Equal(200, result.ReviewsAnalyzed);
+    }
+
+    [Fact]
+    public async Task Run_Again_ReusesEveryPaidResult()
+    {
+        await RunAsync();
+        var (embedCalls, themeCalls) = (_embeddings.Calls, _writer.Calls);
+
+        await RunAsync();
+
+        Assert.Equal(200, embedCalls);
+        Assert.Equal(embedCalls, _embeddings.Calls);
+        Assert.Equal(themeCalls, _writer.Calls);
+    }
+
+    [Fact]
+    public async Task Run_OverTheTokenCap_FailsBeforeAnyCall()
+    {
+        _options.MaxEmbeddingTokensPerRun = 100;
+
+        await Assert.ThrowsAsync<CostLimitExceededException>(RunAsync);
+
+        Assert.Equal(0, _embeddings.Calls);
+        Assert.Equal(0, _writer.Calls);
+    }
+
+    [Fact]
+    public async Task Run_InvalidThemeText_FailsAndIsNotCached()
+    {
+        _writer.Summary = "Read more at www.example.com";
+
+        await Assert.ThrowsAsync<ThemeAnalysisException>(RunAsync);
+        _writer.Summary = null;
+        var callsBefore = _writer.Calls;
+        await RunAsync();
+
+        Assert.True(_writer.Calls > callsBefore);
+    }
+
+    [Fact]
+    public async Task Run_GroupedThemes_AreMergedWithTheirReviewsAdded()
+    {
+        _writer.Merge = [1, 2];   // topics 1 and 2 are the same complaint
+
+        var result = await RunAsync();
+
+        Assert.Equal(["Topics 1 and 2", "Topic 3"], result.Complaints.Select(t => t.Title));
+        Assert.Equal([0.5, 0.1], result.Complaints.Select(t => t.Share));   // 30 + 20 of 100
+        Assert.Equal("topics-1-and-2", result.Complaints[0].Id);
+    }
+
+    [Fact]
+    public async Task Run_ThemeDroppedWhenGrouped_IsNotPublishedButStaysInTheDenominator()
+    {
+        _writer.Drop = 1;
+
+        var result = await RunAsync();
+
+        Assert.Equal(["Topic 2", "Topic 3"], result.Complaints.Select(t => t.Title));
+        Assert.Equal([0.2, 0.1], result.Complaints.Select(t => t.Share));
+    }
+
+    [Fact]
+    public async Task Run_GroupingThatLeavesAThemeOut_FailsAndIsNotCached()
+    {
+        _writer.Omit = 3;
+
+        await Assert.ThrowsAsync<ThemeAnalysisException>(RunAsync);
+        _writer.Omit = null;
+        var groupingsBefore = _writer.GroupingCalls;
+        await RunAsync();
+
+        Assert.True(_writer.GroupingCalls > groupingsBefore);
+    }
+
+    [Fact]
+    public async Task Run_SendsOnlySpecificThemesToGrouping_LargestFirst()
+    {
+        await RunAsync();
+
+        Assert.Equal(["Topic 1", "Topic 2", "Topic 3"], _writer.LastNegativeGrouping!.Themes.Select(t => t.Title));
+        Assert.Equal([30, 20, 10], _writer.LastNegativeGrouping.Themes.Select(t => t.Reviews));
+    }
+
+    [Fact]
+    public async Task Run_MoreNewThemeCallsThanTheCap_StopsBeforeTheNextCall()
+    {
+        _options.MaxThemeCallsPerRun = 3;
+
+        await Assert.ThrowsAsync<CostLimitExceededException>(RunAsync);
+
+        Assert.Equal(3, _writer.Calls);
+    }
+
+    [Fact]
+    public async Task Run_FullyCached_IsNotStoppedByALowCap()
+    {
+        await RunAsync();
+        _options.MaxThemeCallsPerRun = 1;
+
+        var result = await RunAsync();
+
+        Assert.NotEmpty(result.Complaints);
+    }
+
+    [Fact]
+    public void Plan_EstimateIncludesTheWritersRetries()
+    {
+        var cache = new AnalysisCache(_dir);
+        var once = Analyzer().Plan(Sample(), cache, attemptsPerCall: 1);
+        var thrice = Analyzer().Plan(Sample(), cache, attemptsPerCall: 3);
+
+        Assert.True(thrice.EstimatedUsd > once.EstimatedUsd);
+    }
+
+    [Fact]
+    public void Truncate_NeverSplitsAnEmoji()
+    {
+        Assert.Equal("ab", ThemeAnalyzer.Truncate("ab😀cd", 3));
+        Assert.Equal("ab😀", ThemeAnalyzer.Truncate("ab😀cd", 4));
+    }
+
+    [Fact]
+    public async Task Run_NoSpecificCluster_Fails()
+    {
+        _writer.AllGeneric = true;
+
+        await Assert.ThrowsAsync<ThemeAnalysisException>(RunAsync);
+    }
+
+    [Fact]
+    public void Plan_CountsOnlyReviewsNotYetEmbedded()
+    {
+        var plan = Analyzer().Plan(Sample(), new AnalysisCache(_dir));
+
+        Assert.Equal(200, plan.ReviewsToEmbed);
+        Assert.True(plan.EstimatedUsd > 0);
+    }
+
+    private static int TopicOf(string text) =>
+        int.Parse(TopicPattern().Match(text).Groups[1].Value, CultureInfo.InvariantCulture);
+
+    [GeneratedRegex(@"topic[- ](\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex TopicPattern();
+
+    /// <summary>One direction per topic plus a little per-text noise.</summary>
+    private sealed class FakeEmbeddings : IEmbeddingClient
+    {
+        private int _calls;
+
+        public int Calls => _calls;
+
+        public string ModelKey => "fake/8";
+
+        public Task<Embedding> EmbedAsync(string text, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            var vector = new float[8];
+            vector[TopicOf(text)] = 1f;
+            vector[(text.Length + TopicOf(text)) % 8] += 0.01f * (text.Length % 5);
+            return Task.FromResult(new Embedding(vector, text.Length / 4));
+        }
+    }
+
+    private sealed class FakeWriter : IThemeWriter
+    {
+        public int Calls { get; private set; }
+
+        public string? Summary { get; set; }
+
+        public bool AllGeneric { get; set; }
+
+        /// <summary>Topics put in one group with a new title.</summary>
+        public int[]? Merge { get; set; }
+
+        /// <summary>Topic whose group is marked generic.</summary>
+        public int? Drop { get; set; }
+
+        /// <summary>Topic left out of the answer (an invalid grouping).</summary>
+        public int? Omit { get; set; }
+
+        public int GroupingCalls { get; private set; }
+
+        public ThemeGroupingRequest? LastNegativeGrouping { get; private set; }
+
+        public string ModelKey => "fake-writer";
+
+        public string GroupingModelKey => "fake-grouper";
+
+        public Task<ThemeGrouping> GroupAsync(ThemeGroupingRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            GroupingCalls++;
+            if (request.Polarity == Polarity.Negative)
+            {
+                LastNegativeGrouping = request;
+            }
+
+            var topics = request.Themes.Select(t => TopicOf(t.Title)).ToList();
+            var groups = new List<ThemeGroup>();
+            var merged = topics.Select((topic, i) => (topic, i)).Where(x => Merge?.Contains(x.topic) == true).Select(x => x.i).ToList();
+            if (merged.Count > 1)
+            {
+                groups.Add(new ThemeGroup(merged, true, $"Topics {string.Join(" and ", Merge!)}", "Players discuss these topics together."));
+            }
+
+            for (var i = 0; i < topics.Count; i++)
+            {
+                if ((merged.Count > 1 && merged.Contains(i)) || topics[i] == Omit)
+                {
+                    continue;
+                }
+
+                groups.Add(new ThemeGroup([i], topics[i] != Drop, null, null));
+            }
+
+            return Task.FromResult(new ThemeGrouping(groups, "fake-model-1"));
+        }
+
+        public Task<ThemeDraft> DescribeAsync(ThemeRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            var topic = TopicOf(request.Reviews[0]);
+            Assert.All(request.Reviews, r => Assert.Equal(topic, TopicOf(r)));
+            var specific = !AllGeneric && topic % 4 != 0;
+            return Task.FromResult(new ThemeDraft($"Topic {topic}", Summary ?? $"Players discuss topic {topic} at length.", specific, "fake-model-1"));
+        }
+    }
+}

@@ -12,9 +12,39 @@
     "negative": 6297,
     "positivePercent": 93.9
   },
-  "analysis": null,
-  "complaints": [],
-  "praise": [],
+  "analysis": {
+    "reviewsAnalyzed": 2524,
+    "from": "2025-06-01",
+    "to": "2026-12-22"
+  },
+  "complaints": [
+    {
+      "id": "unfair-parry-based-difficulty",
+      "title": "Unfair parry-based difficulty",
+      "summary": "Players find the parry and posture system unforgiving and inconsistent, making bosses and enemies feel unfair and overly punishing.",
+      "share": 0.471
+    },
+    {
+      "id": "no-build-variety",
+      "title": "No build variety",
+      "summary": "Players complain that Sekiro locks them into one parry-focused playstyle with no weapon, armor, or build choices, unlike other FromSoftware games.",
+      "share": 0.33
+    },
+    {
+      "id": "pc-launch-and-controller-issues",
+      "title": "PC launch and controller issues",
+      "summary": "Players report the PC version crashes or fails to launch and does not recognize controllers, with no official fix.",
+      "share": 0.113
+    }
+  ],
+  "praise": [
+    {
+      "id": "rewarding-parry-based-combat-mastery",
+      "title": "Rewarding parry-based combat mastery",
+      "summary": "Players praise the challenging, timing-based parry and posture combat, saying mastering boss patterns makes victories feel earned and deeply satisfying.",
+      "share": 0.763
+    }
+  ],
   "monthly": [
     {
       "month": "2019-03",

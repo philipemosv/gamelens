@@ -66,4 +66,70 @@ public sealed class PublishRunTests : IDisposable
         Assert.Throws<InvalidDataException>(() => PublishRun.Publish([Sekiro, Hades], Data, Out));
         Assert.False(Directory.Exists(Out));
     }
+
+    [Fact]
+    public void Publish_AGameWithThemes_FillsTheAnalysis_AndOneWithoutStaysPartial()
+    {
+        WriteSeries(Sekiro, new MonthlyScore("2019-12", 9, 1));
+        WriteSeries(Hades, new MonthlyScore("2019-12", 5, 0));
+        var analysis = new Core.Analysis.AnalysisResult(new DateOnly(2019, 1, 1), new DateOnly(2019, 12, 31), 10, 5, 5, "t", "d",
+            [new("camera", "Camera", "It wobbles.", 0.4, 2)], [new("combat", "Combat", "It is tight.", 0.6, 3)]);
+        var dir = Path.Combine(Data, "814380", "analysis");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "themes.json"), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(analysis, WebJson));
+
+        var result = PublishRun.Publish([Sekiro, Hades], Data, Out);
+
+        var sekiro = result.Reports.Single(r => r.AppId == 814380);
+        Assert.Equal(10, sekiro.Analysis?.ReviewsAnalyzed);
+        Assert.Equal("camera", sekiro.Complaints.Single().Id);
+        Assert.Null(result.Reports.Single(r => r.AppId == 1145360).Analysis);
+    }
+
+    private void PublishSekiroWithThemes()
+    {
+        WriteSeries(Sekiro, new MonthlyScore("2019-12", 9, 1));
+        var analysis = new Core.Analysis.AnalysisResult(new DateOnly(2019, 1, 1), new DateOnly(2019, 12, 31), 10, 5, 5, "t", "d",
+            [new("camera", "Camera", "It wobbles.", 0.4, 2)], [new("combat", "Combat", "It is tight.", 0.6, 3)]);
+        var dir = Path.Combine(Data, "814380", "analysis");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "themes.json"), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(analysis, WebJson));
+        Assert.True(PublishRun.Publish([Sekiro], Data, Out).Published);
+        File.Delete(Path.Combine(dir, "themes.json"));
+    }
+
+    [Fact]
+    public void Publish_ThemesFileMissingForAReportWithThemes_WritesNothing()
+    {
+        PublishSekiroWithThemes();
+        var before = File.ReadAllText(Path.Combine(Out, "reports", "814380.json"));
+
+        var result = PublishRun.Publish([Sekiro], Data, Out);
+
+        Assert.False(result.Published);
+        Assert.Equal(["Sekiro"], result.WouldLoseThemes);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(Out, "reports", "814380.json")));
+    }
+
+    [Fact]
+    public void Publish_ThemesFileMissing_WithAllowDroppingThemes_PublishesAPartialReport()
+    {
+        PublishSekiroWithThemes();
+
+        var result = PublishRun.Publish([Sekiro], Data, Out, allowDroppingThemes: true);
+
+        Assert.True(result.Published);
+        Assert.Null(result.Reports.Single().Analysis);
+    }
+
+    [Fact]
+    public void Publish_AnEmptyThemesFile_IsInvalidData()
+    {
+        WriteSeries(Sekiro, new MonthlyScore("2019-12", 9, 1));
+        var dir = Path.Combine(Data, "814380", "analysis");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "themes.json"), "{}");
+
+        Assert.Throws<InvalidDataException>(() => PublishRun.Publish([Sekiro], Data, Out));
+    }
 }

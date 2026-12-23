@@ -80,7 +80,7 @@ Browser → CloudFront + S3 (site, suggestions and finished reports)
              → SQS + dead-letter queue → collector Lambda (max. 5 concurrent) → Steam API
              → S3 (raw data) → SQS → filter + embeddings Lambda (Bedrock, Titan Text Embeddings V2)
              → Aurora Serverless v2 (PostgreSQL + pgvector)
-             → last chunk completed → summary Lambda (Claude Haiku on Bedrock)
+             → last chunk completed → summary Lambda (theme writer behind IThemeWriter: DeepSeek API; Bedrock as an option)
 ```
 
 Decisions to keep cost down: Lambdas outside a VPC (no NAT Gateway), database through the RDS Data API, database pauses when idle (scales to 0 ACU; resuming takes up to ~15 s, so callers need retry logic), no Redis. Infrastructure in CDK with C#. CloudWatch for logs and metrics.
@@ -90,7 +90,8 @@ Open design points (to be settled with the `architect` before the relevant stage
 - **"Last chunk completed" needs a mechanism.** With parallel collectors, two may both think they are last, or none. Options: an atomic counter in the database (`UPDATE ... RETURNING`) or Step Functions. Decide in stage 5.
 - **"Max. 5 concurrent" needs a mechanism.** Lambda reserved concurrency can throttle SQS deliveries and push healthy messages to the dead-letter queue; the SQS event source "maximum concurrency" setting is likely the right one. Verify in the docs in stage 5.
 - **Cost estimate:** the original guess was US$ 5 to 7 per month with few visits. It is **not yet sourced**. Build a per-service estimate from official prices before stage 3. Embedding ~2.7 million reviews is the biggest risk; filtering and sampling are mandatory.
-- **Claude Haiku model version:** pin the exact model id and confirm regional availability in stage 3.
+- **Theme writer:** DeepSeek API (`deepseek-flash`) behind `IThemeWriter`, decided in stage 3 (D-023). The model id each response reports is recorded. A Bedrock implementation stays an option.
+- **AWS access for humans:** the account is on the Free plan, where IAM Identity Center needs an irreversible upgrade; stage 3 uses a least-privilege IAM user (D-028). Revisit in stage 4 with GitHub OIDC.
 
 Stack: .NET 10 (Lambda managed runtime `dotnet10`, available since 2026-01-08), Angular, xUnit v3, GitHub Actions with AWS access through OIDC (no long-lived keys; from stage 4 on).
 
@@ -103,7 +104,7 @@ Each stage ends with something that can be demonstrated.
 | 0 | Repository, .NET solution, tests, CI, `CLAUDE.md` and subagents | AI-assisted flow |
 | 1 | Collector running on my machine for 1 game, in parallel by month, saving JSON, plus the monthly series for the chart | Concurrency, cursor pagination, rate limits, retry with backoff |
 | 2 | Angular screens reading local JSON files, with the chart over time | Separating ready-made data from processing |
-| 3 | AWS account with MFA and a budget alert. Filter, embeddings and themes for 1 game, running locally and calling Bedrock | Permissions (IAM), embeddings, LLM, evaluation |
+| 3 | AWS account with MFA and a budget alert. Filter, embeddings and themes for 1 game, running locally: embeddings on Bedrock, themes from an LLM API (DeepSeek) | Permissions (IAM), embeddings, clustering, LLM, evaluation |
 | 4 | Site and report published (**first online demo**) | S3, CloudFront, CDK |
 | 5 | Collection through queues and Lambdas | SQS, dead-letter queue, idempotency, retries, maximum concurrency |
 | 6 | API, Aurora and pgvector | API Gateway, serverless database, indexes |
@@ -111,6 +112,7 @@ Each stage ends with something that can be demonstrated.
 
 ## 9. Future phase (after stage 7, do not start earlier)
 
+0. **Fixed theme taxonomy (prerequisite for items 1, 3 and 4).** Today themes are rediscovered by clustering on every run, so ids are not stable and `share` means "main topic of" (D-025). Two phases instead: (a) **discover** themes with the current clustering, reviewed by a human into a fixed list of categories per game (or per genre); (b) **classify** every review into that list, several categories allowed, with a cheap model. Gives stable ids over time and a real "mentions" share. Requested by the owner in stage 3; fits the AI evaluation of stage 7 or the start of this phase.
 1. **Before and after an update:** which themes rose or fell, marking the dates on the chart.
 2. **Ask the reviews:** "does it run well on Steam Deck?", with real excerpts as evidence (vector search). Check the Steam terms on displaying review text first.
 3. **Alerts:** follow a game and be notified when a new complaint appears.
