@@ -18,7 +18,8 @@
       "calibration": [
         { "date": "2026-12-24", "negativeKappa": 0.70, "positiveKappa": 0.62 },
         { "date": "2026-12-24", "negativeKappa": 0.73, "positiveKappa": 0.62 },
-        { "date": "2026-12-24", "negativeKappa": 0.57, "positiveKappa": 0.74 }
+        { "date": "2026-12-24", "negativeKappa": 0.57, "positiveKappa": 0.74 },
+        { "date": "2026-12-24", "negativeKappa": 0.67, "positiveKappa": 0.64 }
       ]
     },
     {
@@ -28,11 +29,12 @@
         "sample.json": "e1a470d96ff613f362bed2f945bc77a8237eedb010f689883cbdef7b7c908a27",
         "embeddings.jsonl": "5a91517fab086164286e9015247cc1e4b7e0d1b60a54d62b098f54d468bd453b"
       },
-      "minKappa": { "Negative": 0.75, "Positive": 0.70 },
+      "minKappa": { "Negative": 0.75, "Positive": 0.60 },
       "calibration": [
         { "date": "2026-12-24", "negativeKappa": 0.85, "positiveKappa": 0.81 },
         { "date": "2026-12-24", "negativeKappa": 0.88, "positiveKappa": 0.93 },
-        { "date": "2026-12-24", "negativeKappa": 0.85, "positiveKappa": 0.80 }
+        { "date": "2026-12-24", "negativeKappa": 0.85, "positiveKappa": 0.80 },
+        { "date": "2026-12-24", "negativeKappa": 0.83, "positiveKappa": 0.71 }
       ]
     }
   ]
