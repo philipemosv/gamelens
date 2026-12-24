@@ -35,6 +35,19 @@ public class SpendMeterTests
     }
 
     [Fact]
+    public void Tally_KeepsCountingAcrossDrains_SoARunIsTheDifferenceOfTwoReadings()
+    {
+        var meter = Meter();
+        meter.AddChat(0, 1_000_000, 0);
+        var before = meter.Tally();
+        meter.Drain();
+        meter.AddChat(0, 1_000_000, 0);
+        meter.AddRejectedAnswer();
+
+        Assert.Equal(new SpendTally(300_000, 1), meter.Tally() - before);
+    }
+
+    [Fact]
     public void AddUnknownChat_ChargesTheWholeInputUncachedAndTheMaximumOutput()
     {
         var meter = Meter();

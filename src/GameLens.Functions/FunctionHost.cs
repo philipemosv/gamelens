@@ -119,7 +119,7 @@ internal static class FunctionHost
         services.AddSingleton(sp => new AnalyzeJob(sp.GetRequiredKeyedService<IObjectStore>(DataStore), sp.GetRequiredService<ThemeAnalyzer>(),
             sp.GetRequiredService<ReportPublisher>(), sp.GetRequiredService<AnalyzerOptions>(), sp.GetRequiredService<PipelineOptions>(),
             sp.GetRequiredService<DeepSeekOptions>().MaxAttempts, Path.GetTempPath(), sp.GetRequiredService<ILogger<AnalyzeJob>>(),
-            sp.GetRequiredService<IEmbeddingStore>(), sp.GetRequiredService<SpendRecorder>()));
+            sp.GetRequiredService<IEmbeddingStore>(), sp.GetRequiredService<SpendRecorder>(), sp.GetRequiredService<IMetrics>()));
         return builder.Build();
     }
 
@@ -137,7 +137,8 @@ internal static class FunctionHost
         services.AddSingleton<ICollectSender>(sp => new SqsCollectSender(sp.GetRequiredService<IAmazonSQS>(), Required(CollectQueueVariable)));
         services.AddSingleton(sp => new AnalysisRequests(sp.GetRequiredKeyedService<IObjectStore>(SiteStore), sp.GetRequiredService<IJobStore>(),
             sp.GetRequiredService<JobProgress>(), sp.GetRequiredService<ICollectSender>(), sp.GetRequiredService<RequestOptions>(),
-            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AnalysisRequests>>(), sp.GetRequiredService<SpendCaps>()));
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AnalysisRequests>>(), sp.GetRequiredService<SpendCaps>(),
+            sp.GetRequiredService<IMetrics>()));
         return builder.Build();
     }
 
@@ -194,6 +195,7 @@ internal static class FunctionHost
 
         var services = builder.Services;
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IMetrics>(sp => new EmfMetrics(Console.Out, sp.GetRequiredService<TimeProvider>()));
         services.AddOptions<PipelineOptions>().Bind(builder.Configuration.GetSection(PipelineOptions.SectionName))
             .Validate(o => o.PriorEligibleRate is > 0 and <= 1 && o.OverCollect >= 1, "Pipeline rates out of range.")
             .Validate(o => o.MaxSteamCallsPerRequest >= 1 && o.SteamParallelism >= 1 && o.IndexWriteAttempts >= 1, "Pipeline limits must be >= 1.")
@@ -221,7 +223,7 @@ internal static class FunctionHost
             resumeBudget, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<RdsDataApi>>()));
         services.AddSingleton<IJobStore>(sp => new PostgresJobStore(sp.GetRequiredService<IDataApi>()));
         services.AddSingleton(sp => new JobProgress(sp.GetRequiredService<IJobStore>(), sp.GetRequiredKeyedService<IObjectStore>(SiteStore),
-            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<JobProgress>>()));
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<JobProgress>>(), sp.GetRequiredService<IMetrics>()));
         services.AddSingleton(sp => new StageRunner(sp.GetRequiredKeyedService<IObjectStore>(DataStore), IsTerminal,
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<StageRunner>>(),
             withProgress ? sp.GetRequiredService<JobProgress>() : null));
@@ -232,6 +234,21 @@ internal static class FunctionHost
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } value
             ? value
             : throw new InvalidOperationException($"Environment variable {variable} is not set.");
+
+    /// <summary>Steam calls retried after a 429 during <paramref name="work"/> (<see cref="SteamMetrics.Throttled"/> is per container, never reset), as one metric line.</summary>
+    public static async Task CountSteamThrottlingAsync(Func<long> throttled, IMetrics metrics, string requestId, uint appId, Func<Task> work)
+    {
+        ArgumentNullException.ThrowIfNull(throttled);
+        var before = throttled();
+        try
+        {
+            await work().ConfigureAwait(false);
+        }
+        finally
+        {
+            metrics.Emit([new(MetricNames.SteamThrottled, throttled() - before, MetricUnit.Count)], requestId, appId);
+        }
+    }
 
     /// <summary>Longest wait for closing a job whose retries ran out: inside the 30 s deadline margin, even if the database must resume.</summary>
     public static readonly TimeSpan GiveUpTimeout = TimeSpan.FromSeconds(20);

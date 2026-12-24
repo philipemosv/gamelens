@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\GameLens.Infrastructure\GameLens.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\GameLens.Pipeline\GameLens.Pipeline.csproj" />
   </ItemGroup>
 
 </Project>

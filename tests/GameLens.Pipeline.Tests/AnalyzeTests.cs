@@ -47,6 +47,7 @@ public sealed class AnalyzeTests : IDisposable
     }
 
     private readonly FakeSpendLedger _ledger = new();
+    private readonly FakeMetrics _metrics = new();
     private readonly SpendMeter _meter = new(new SpendPrices());
 
     private AnalyzeJob Job(IEmbeddingStore? store = null, bool withSpend = false)
@@ -55,7 +56,7 @@ public sealed class AnalyzeTests : IDisposable
         var analyzer = new ThemeAnalyzer(embeddings, new FakeAnalysis.Writer(), new FakeAnalysis.Classifier(), _analyzerOptions, NullLogger<ThemeAnalyzer>.Instance);
         var spend = withSpend ? new SpendRecorder(_meter, _ledger, new SpendCaps(), NullLogger<SpendRecorder>.Instance) : null;
         return new AnalyzeJob(_data, analyzer, new ReportPublisher(_site, _options, NullLogger<ReportPublisher>.Instance),
-            _analyzerOptions, _options, writerAttempts: 1, _work, NullLogger<AnalyzeJob>.Instance, store, spend);
+            _analyzerOptions, _options, writerAttempts: 1, _work, NullLogger<AnalyzeJob>.Instance, store, spend, _metrics);
     }
 
     [Fact]
@@ -69,6 +70,34 @@ public sealed class AnalyzeTests : IDisposable
         Assert.All(_ledger.Entries, e => Assert.Equal(RequestId, e.RequestId));
         Assert.True(_ledger.Entries.Sum(e => e.Entry.EmbeddingTokens) > 0);
         Assert.Null(_meter.Drain());   // nothing left unrecorded
+    }
+
+    [Fact]
+    public async Task Analyze_EmitsTheAttemptsCostAndEmbeddingReuse_AndARepublishEmitsNothing()
+    {
+        await SnapshotAsync();
+        await Job(withSpend: true).HandleAsync(Request(), TestContext.Current.CancellationToken);
+        var recorded = _ledger.Entries.Sum(e => e.Entry.MicroUsd) / 1_000_000d;
+
+        await Job(withSpend: true).HandleAsync(Request(), TestContext.Current.CancellationToken);   // themes exist: publish only
+
+        Assert.Equal([recorded], _metrics.Values(MetricNames.AnalysisCostUsd));
+        Assert.Equal([0d], _metrics.Values(MetricNames.EmbeddingsReused));
+        Assert.Equal([0d], _metrics.Values(MetricNames.AnswersRejected));
+        Assert.All(_metrics.Emitted, e => Assert.Equal(RequestId, e.RequestId));
+    }
+
+    [Fact]
+    public async Task Analyze_SecondRequestOfTheSameGame_ReusesEveryEmbedding()
+    {
+        await SnapshotAsync();
+        await Job().HandleAsync(Request(), TestContext.Current.CancellationToken);
+        _data.Objects.Remove(StorageKeys.Themes(42, RequestId), out _);
+
+        await Job().HandleAsync(Request(), TestContext.Current.CancellationToken);
+
+        Assert.Equal([0d, 100d], _metrics.Values(MetricNames.EmbeddingsReused));
+        Assert.Empty(_metrics.Values(MetricNames.AnalysisCostUsd));   // no meter, no cost line
     }
 
     [Fact]

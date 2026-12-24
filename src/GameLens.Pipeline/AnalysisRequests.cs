@@ -54,7 +54,8 @@ public sealed partial class AnalysisRequests(
     RequestOptions options,
     TimeProvider time,
     ILogger<AnalysisRequests> logger,
-    SpendCaps? spendCaps = null)
+    SpendCaps? spendCaps = null,
+    IMetrics? metrics = null)
 {
     public async Task<RequestReply> RequestAsync(uint appId, CancellationToken cancellationToken)
     {
@@ -99,9 +100,11 @@ public sealed partial class AnalysisRequests(
             // Spend caps answer like the count caps (the site needs nothing new), but are logged apart (D-048).
             case RequestOutcome.DailyLimit or RequestOutcome.DailySpendLimit:
                 LogLimit(appId, result.Outcome == RequestOutcome.DailySpendLimit ? "daily-spend-limit" : RequestReply.DailyLimit);
+                metrics?.Emit([new(MetricNames.RequestsRefused, 1, MetricUnit.Count)], appId: appId);
                 return new RequestReply(429, RequestReply.DailyLimit, SecondsUntil(now.UtcDateTime.Date.AddDays(1), now));
             case RequestOutcome.MonthlyLimit or RequestOutcome.MonthlySpendLimit:
                 LogLimit(appId, result.Outcome == RequestOutcome.MonthlySpendLimit ? "monthly-spend-limit" : RequestReply.MonthlyLimit);
+                metrics?.Emit([new(MetricNames.RequestsRefused, 1, MetricUnit.Count)], appId: appId);
                 var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
                 return new RequestReply(429, RequestReply.MonthlyLimit, SecondsUntil(month, now));
             case RequestOutcome.Existing:
@@ -128,6 +131,7 @@ public sealed partial class AnalysisRequests(
         }
 
         LogQueued(requestId, appId);
+        metrics?.Emit([new(MetricNames.AnalysesRequested, 1, MetricUnit.Count)], requestId, appId);
         return new RequestReply(202, JobStates.Name(JobState.Queued));
     }
 

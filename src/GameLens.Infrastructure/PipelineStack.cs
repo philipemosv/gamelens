@@ -142,7 +142,7 @@ public sealed class PipelineStack : Stack
 
         var errorAlarm = new Alarm(this, "PipelineErrorsAlarm", new AlarmProps
         {
-            AlarmName = "gamelens-pipeline-errors",
+            AlarmName = PipelineSettings.PipelineErrorsAlarm,
             AlarmDescription = "A pipeline function logged an error (a request was rejected, or a message is invalid). See its log group.",
             Metric = errors,
             Threshold = 1,
@@ -155,7 +155,7 @@ public sealed class PipelineStack : Stack
         // A crash of the importer (an unhandled exception) is not a JSON log line: count invocations that failed.
         var importFailed = new Alarm(this, "CatalogImportFailedAlarm", new AlarmProps
         {
-            AlarmName = "gamelens-catalog-import-failed",
+            AlarmName = PipelineSettings.CatalogImportFailedAlarm,
             AlarmDescription = "The weekly Steam catalog import failed. Search keeps the previous catalog. See /aws/lambda/" + PipelineSettings.ImporterName,
             Metric = importer.MetricErrors(new MetricOptions { Period = Duration.Hours(1), Statistic = "Sum" }),
             Threshold = 1,
@@ -169,7 +169,7 @@ public sealed class PipelineStack : Stack
         // reads 0 while paused: a minimum above 0 for hours means something keeps it awake.
         var awake = new Alarm(this, "DatabaseAwakeAlarm", new AlarmProps
         {
-            AlarmName = "gamelens-database-awake",
+            AlarmName = PipelineSettings.DatabaseAwakeAlarm,
             AlarmDescription = $"The database has not paused for {DataSettings.AwakeAlarmHours} hours: something keeps calling it. It costs about US$ 0.12 per ACU-hour.",
             Metric = new Metric(new MetricProps
             {
@@ -194,13 +194,13 @@ public sealed class PipelineStack : Stack
     {
         var deadLetter = new Queue(this, Id(name) + "DeadLetter", new QueueProps
         {
-            QueueName = name + "-dlq",
+            QueueName = PipelineSettings.DeadLetterQueue(name),
             RetentionPeriod = Duration.Days(14),
             EnforceSSL = true,
         });
         var alarm = new Alarm(this, Id(name) + "DeadLetterAlarm", new AlarmProps
         {
-            AlarmName = name + "-dlq-not-empty",
+            AlarmName = PipelineSettings.DeadLetterAlarm(name),
             AlarmDescription = $"A {name} message failed {maxReceiveCount} times and is waiting in {name}-dlq.",
             Metric = deadLetter.MetricApproximateNumberOfMessagesVisible(new MetricOptions { Period = Duration.Minutes(5), Statistic = "Maximum" }),
             Threshold = 1,

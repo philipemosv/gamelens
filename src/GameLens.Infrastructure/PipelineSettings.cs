@@ -7,6 +7,23 @@ internal static class PipelineSettings
     public const string ImporterName = "gamelens-import-catalog";
     public const string ApiFunctionName = "gamelens-api";
 
+    public const string PipelineErrorsAlarm = "gamelens-pipeline-errors";
+    public const string CatalogImportFailedAlarm = "gamelens-catalog-import-failed";
+    public const string DatabaseAwakeAlarm = "gamelens-database-awake";
+
+    public static string DeadLetterQueue(string queue) => queue + "-dlq";
+
+    public static string DeadLetterAlarm(string queue) => queue + "-dlq-not-empty";
+
+    /// <summary>Every alarm, by name: the dashboard (in the site stack) shows them without a cross-stack export (D-049).</summary>
+    public static readonly string[] AlarmNames =
+    [
+        PipelineErrorsAlarm, CatalogImportFailedAlarm, DatabaseAwakeAlarm, DeadLetterAlarm(CollectQueueName), DeadLetterAlarm(AnalyzeQueueName),
+    ];
+
+    /// <summary>Every function, by name (the collect and analyze functions are named after their queues).</summary>
+    public static readonly string[] FunctionNames = [ApiFunctionName, CollectQueueName, AnalyzeQueueName, ImporterName];
+
     public const int CollectMaxReceiveCount = 5;
 
     /// <summary>3, not the recommended 5: every analysis attempt may pay for uncached calls.</summary>

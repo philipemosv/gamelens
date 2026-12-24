@@ -40,16 +40,19 @@ internal sealed class FakeJobStore : IJobStore
         return Task.FromResult(new AnalysisRequestResult(RequestOutcome.Created, requestId, JobState.Queued, "Celeste"));
     }
 
-    public Task<bool> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken)
+    /// <summary>What a move answers as the job's age.</summary>
+    public TimeSpan Age { get; set; } = TimeSpan.FromSeconds(90);
+
+    public Task<TimeSpan?> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken)
     {
         Moves.Add((requestId, target, detail));
         if (!Jobs.TryGetValue(requestId, out var current) || !JobStates.AllowedFrom(target).Contains(current))
         {
-            return Task.FromResult(false);
+            return Task.FromResult<TimeSpan?>(null);
         }
 
         Jobs[requestId] = target;
-        return Task.FromResult(true);
+        return Task.FromResult<TimeSpan?>(Age);
     }
 }
 
@@ -147,4 +150,21 @@ internal sealed class FakeSpendLedger : ISpendLedger
     }
 
     public Task<SpendTotals> TotalsAsync(string requestId, CancellationToken cancellationToken) => Task.FromResult(Totals);
+}
+
+/// <summary>Every value emitted, refusing names CloudWatch would bill as a new metric.</summary>
+internal sealed class FakeMetrics : IMetrics
+{
+    public List<(MetricValue Value, string? RequestId, uint? AppId)> Emitted { get; } = [];
+
+    public IEnumerable<double> Values(string name) => Emitted.Where(e => e.Value.Name == name).Select(e => e.Value.Value);
+
+    public void Emit(IReadOnlyList<MetricValue> values, string? requestId = null, uint? appId = null)
+    {
+        foreach (var value in values)
+        {
+            Assert.Contains(value.Name, MetricNames.All);
+            Emitted.Add((value, requestId, appId));
+        }
+    }
 }
