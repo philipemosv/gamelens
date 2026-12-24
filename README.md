@@ -123,7 +123,7 @@ aws logs tail /aws/lambda/gamelens-analyze --follow
 Visitors search the whole Steam catalog (static shards, with thumbnails) and can ask for an analysis from a game's page;
 the page follows the job through `data/status/{appId}.json`. Requests go through `POST /api/analyses`
 (CloudFront → API Gateway → Lambda) and the SQL function `request_analysis` on Aurora Serverless v2 (Data API, pauses when idle).
-Caps: 10 new analyses per UTC day and 150 per month. See D-043.
+Caps: 15 new analyses per UTC day (D-051) and 150 per month, plus US$ 2 a day and US$ 15 a month of measured spend (D-048). See D-043.
 
 First time only, the owner stores a Steam Web API key (in a real terminal):
 

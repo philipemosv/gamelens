@@ -17,7 +17,7 @@ public sealed class RequestOptions
     public TimeSpan FreshFor { get; set; } = TimeSpan.FromDays(30);
 
     /// <summary>New analyses per UTC day from visitors. Worst case per analysis: Pipeline:MaxUsdPerRun.</summary>
-    public int DailyLimit { get; set; } = 10;
+    public int DailyLimit { get; set; } = 15;
 
     /// <summary>New analyses per UTC month from visitors.</summary>
     public int MonthlyLimit { get; set; } = 150;

@@ -476,7 +476,7 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
   - Attempts that never reach a paid call (themes already computed, chart only, refused by a cap) emit no run metrics.
 - **Each outcome is counted once:** `JobsFailed` and `AnalysisWaitSeconds` are emitted in `JobProgress`, only when the guarded move succeeds. A redelivered message, the give-up after a terminal failure, or a late duplicate is refused by the database and counts nothing. A deadline retry is not a failure; the job fails only when it moves to failed. Accepted gaps: a last attempt killed outright never runs the give-up, so its job expires uncounted (the DLQ alarm covers it); a move that committed but whose answer was lost (Data API timeout, then a retry finds a final state) is not counted either.
 - **Dashboard `GameLens`** in the site stack:
-  - Rows: spend per day with the US$ 2 cap line, analyses per day with the 10-request line, real Bedrock embedding tokens; wait, rejected answers, reuse, throttling; Lambda errors, throttles and durations, queue depth and oldest message; API 4xx, 5xx and p90 latency, Aurora capacity; CloudFront requests and 5xx rate, and the 5 alarms.
+  - Rows: spend per day with the US$ 2 cap line, analyses per day with the daily request cap line, real Bedrock embedding tokens; wait, rejected answers, reuse, throttling; Lambda errors, throttles and durations, queue depth and oldest message; API 4xx, 5xx and p90 latency, Aurora capacity; CloudFront requests and 5xx rate, and the 5 alarms.
   - 34 metrics + 5 alarms, under the free tier's 50 per dashboard (1 of 3 free dashboards). Viewing it in the console is free; sharing it or reading metrics by API is not.
   - Site stack because it creates the HTTP API and the distribution (generated ids). The pipeline's functions, queues and alarms are named in `PipelineSettings`, so no cross-stack export is needed (an export would lock the API and distribution against replacement). Tests check the names, the 50-metric limit and no dimensions.
   - CloudFront and Bedrock metrics are read in us-east-1.
@@ -507,3 +507,9 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **Fixed before the PR (`reviewer`):** the first version kept a repeated theme wherever it first appeared, so a theme listed in a generic group and then in a specific one would have been hidden; and it dropped unknown indexes but trusted the rest of a misnumbered answer, merging the wrong pair.
 - **Rejected:** retrying with the error in the prompt (more calls, may fail again, invalidates the cache); keeping a repeated theme in its largest group (needs a rule for ties and gains little).
 
+
+### D-051: The daily request cap goes from 10 to 15
+- **Why (owner, 2026-12-24):** testing the fixes of D-047 and D-050 used up the 10 analyses of the day. Failed analyses count too: Dota 2 (twice, D-044), Bloodstained (D-047) and Path of Exile 2 (D-050) failed on our own errors and still took a slot each.
+- **Cost bound:** 15 analyses at the measured US$ 0.06 to 0.08 each (Hades II US$ 0.0797, LEARNING "Interview check (stage 7a)"; D-040 estimated 0.05 to 0.10) cost US$ 0.90 to 1.20 a day, and even 15 × US$ 0.10 = US$ 1.50 stays under the US$ 2 daily spend cap, which remains the guard against anomalies. The monthly caps stay at 150 analyses and US$ 15: at 15 a day the 150-analysis cap binds after 10 full days (US$ 9 to 12), before the spend cap, unless the average goes above US$ 0.10.
+- **What changed:** `Requests:DailyLimit` in appsettings.json, and the cap line on the dashboard. No migration: the cap is a parameter of `request_analysis`.
+- **Open question, not decided:** whether a failure caused by our own code should give the slot back.

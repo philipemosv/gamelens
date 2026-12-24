@@ -28,7 +28,7 @@ internal static class OperationsDashboard
     private const string BedrockRegion = "us-east-1";
     private const string EmbeddingModelId = "cohere.embed-v4:0";
     private const double DailySpendCapUsd = 2;
-    private const double DailyRequestCap = 10;
+    private const double DailyRequestCap = 15;   // Requests:DailyLimit in appsettings.json (D-051)
 
     public static Dashboard Add(Construct scope, IHttpApi api, IDistribution distribution)
     {
