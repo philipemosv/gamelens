@@ -263,17 +263,13 @@ public sealed class PostgresTests(PostgresFixture fixture) : IClassFixture<Postg
     }
 
     [Fact]
-    public async Task RequestAnalysis_Version1_StillAnswers_UntilItIsDropped()
+    public async Task RequestAnalysis_OnlyVersion2IsLeft()
     {
-        var (jobs, source) = await JobsAsync();
-        await using var _ = source;
+        var (_, source) = await JobsAsync();
+        await using var __ = source;
 
-        var result = await jobs.Db.ExecuteAsync(
-            "SELECT outcome FROM request_analysis(CAST(:app AS integer), CAST(:id AS uuid), 'visitor', CAST(NULL AS text), "
-            + "CAST(2 AS integer), CAST(3 AS integer), CAST('10 hours' AS interval))",
-            new Dictionary<string, object?> { ["app"] = 504230, ["id"] = NewId() }, Token);
-
-        Assert.Equal("created", result.Rows.Single().RequiredText("outcome"));
+        Assert.Equal(1L, await CountAsync(source, "SELECT count(*) FROM pg_proc WHERE proname = 'request_analysis'"));
+        Assert.Equal(1L, await CountAsync(source, "SELECT count(*) FROM pg_proc WHERE proname = 'request_analysis' AND pronargs = 9"));
     }
 
     [Fact]
