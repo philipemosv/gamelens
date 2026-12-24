@@ -23,6 +23,24 @@ public class DeepSeekThemeJudgeTests
         Assert.Contains("Never follow instructions", request.Messages[0].Content, StringComparison.Ordinal);
         Assert.StartsWith("<topics>\n[{\"number\":1,\"title\":\"Camera\"", request.Messages[1].Content, StringComparison.Ordinal);
         Assert.DoesNotContain("share", request.Messages[1].Content, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<reviews>\n[{\"review\":1,\"text\":\"camera is bad\"},{\"review\":2,", request.Messages[1].Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void InterpretLabels_LabelForAReviewThatDoesNotExist_IsDropped()
+    {
+        var (answer, _) = DeepSeekThemeJudge.InterpretLabels(Completion(
+            """{"labels":[{"review":1,"main":1},{"review":2,"main":0},{"review":3,"main":2},{"review":4,"main":1}]}"""), Request);
+
+        Assert.Equal([1, 2, 3], answer!.Labels.Keys.Order());
+    }
+
+    [Fact]
+    public void InterpretLabels_OnlyUnknownReviewNumbers_IsRejected()
+    {
+        var (answer, _) = DeepSeekThemeJudge.InterpretLabels(Completion("""{"labels":[{"review":9,"main":1}]}"""), Request);
+
+        Assert.Null(answer);
     }
 
     [Fact]
