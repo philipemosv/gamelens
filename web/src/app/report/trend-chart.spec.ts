@@ -34,8 +34,9 @@ describe('TrendChart', () => {
     expect(el().querySelectorAll('path.bar').length).toBe(3); // no bar for a month with 0 reviews
   });
 
-  it('labels the latest complete month, not the partial one', () => {
-    expect(el().querySelector('.end-label')?.textContent).toBe('80%');
+  it('fills the area under each run and names the volume peak', () => {
+    expect(el().querySelectorAll('path.area').length).toBe(2);
+    expect(el().querySelector('.volume-head')?.textContent).toContain('Peak');
   });
 
   it('describes the chart for screen readers', () => {

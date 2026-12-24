@@ -46,11 +46,11 @@ Issue → architecture → implementation → code review → change record → 
 
 ## 5. Screens
 
-Clean look, light background, one accent color (#2447D8), text #111827 and #4B5563, Space Grotesk for headings and Inter for body text.
+One accent color (#2447D8), text #111827 and #4B5563, Space Grotesk for headings and Inter for body text. Since D-046: dark bands (#0B1020) for the search page and the top of each game page, light (#F3F5FB) content below, white cards. Negative themes use #A8430A.
 
-1. **Search:** title "What do players think?", one line of explanation and a single text field.
-2. **Typing:** suggestions appear below the field, with the game's Steam thumbnail, its name and total reviews, or "No report yet" for any other Steam game (from 3 letters on; games with a report first, then the closest names).
-3. **Report:** for a game without a report, a button "Analyze this game" and then the progress (waiting, reading reviews, finding themes) until the report appears. Otherwise: game name, total and percentage of positive reviews, two columns ("In negative reviews" and "In positive reviews", D-045) with three themes each, and a notice when the report is still partial. Below, a **chart of the positive percentage over time**, per month, to see whether the game launched badly and improved.
+1. **Search:** dark page, title "What do players think?", one line of explanation and a single text field.
+2. **Typing:** suggestions appear below the field, with the game's Steam thumbnail, its name and total reviews, or "No report yet" for any other Steam game (from 3 letters on; games with a report first, then the closest names). A game without a thumbnail shows its initials.
+3. **Report:** for a game without a report, a card with its thumbnail and name (from the catalog's id index for a direct link, D-046), a button "Analyze this game" and then the progress (waiting, reading reviews, finding themes) until the report appears; limits and errors each have their own card with a title and one action. Otherwise: the game's Steam key art behind a dark header with its name, totals and a card with the percentage of positive reviews and a split bar, two columns ("In negative reviews" and "In positive reviews", D-045) with three themes each, and a notice when the report is still partial. Below, a **chart of the positive percentage over time**, per month, to see whether the game launched badly and improved.
 4. Footer: "Public Steam data. Not affiliated with Valve."
 
 Initial games: Elden Ring, Hollow Knight, Sekiro, Hades, Dead Cells, Lies of P (about 2.7 million reviews in total; start with English reviews only).

@@ -1,10 +1,11 @@
 import { Component, DestroyRef, inject, input, signal } from '@angular/core';
 import { toObservable, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Title } from '@angular/platform-browser';
+import { NgTemplateOutlet } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 
-import { Report } from '../data/contract';
 import { thumbnailUrl } from '../data/catalog';
+import { Report } from '../data/contract';
 import {
   ACTIVE_STATES,
   AnalysisReply,
@@ -14,6 +15,9 @@ import {
 import { ThemeColumns } from '../report/theme-columns';
 import { TrendChart } from '../report/trend-chart';
 import { formatDate, formatInteger, formatPercent } from '../shared/format';
+import { HeroArt } from '../shared/hero-art';
+import { Icon, IconName } from '../shared/icon';
+import { StateCard } from '../shared/state-card';
 
 /** A report older than this can be updated on request (the API refuses to redo a younger one). */
 export const FRESH_DAYS = 30;
@@ -34,10 +38,7 @@ type State =
   | { readonly kind: 'ready'; readonly report: Report; readonly stale: boolean }
   | { readonly kind: 'missing' }
   | { readonly kind: 'progress'; readonly step: Progress; readonly slow: boolean }
-  | { readonly kind: 'failed' }
-  | { readonly kind: 'refused'; readonly message: string }
-  | { readonly kind: 'not-found' }
-  | { readonly kind: 'error'; readonly message: string };
+  | { readonly kind: 'refused'; readonly refusal: Refusal };
 
 export const STEPS: readonly { readonly id: Progress; readonly label: string }[] = [
   { id: 'queued', label: 'Waiting in line' },
@@ -45,218 +46,537 @@ export const STEPS: readonly { readonly id: Progress; readonly label: string }[]
   { id: 'analyzing', label: 'Finding themes with AI' },
 ];
 
+/** What a refusal screen shows; the action is "Try again" or a way back to the search. */
+interface Refusal {
+  readonly title: string;
+  readonly message: string;
+  readonly icon: IconName;
+  readonly tone: 'warning' | 'info' | 'negative';
+  readonly action: 'retry' | 'reload' | 'search';
+}
+
+const REFUSALS = {
+  notFound: {
+    title: 'Game not found',
+    message: 'This is not a Steam app id.',
+    icon: 'search',
+    tone: 'info',
+    action: 'search',
+  },
+  unknownGame: {
+    title: 'Game not found',
+    message: 'This game is not in the Steam catalog.',
+    icon: 'search',
+    tone: 'info',
+    action: 'search',
+  },
+  failed: {
+    title: 'The analysis failed',
+    message: 'Something went wrong while analyzing this game.',
+    icon: 'alert',
+    tone: 'negative',
+    action: 'retry',
+  },
+  loadFailed: {
+    title: 'The report could not be loaded',
+    message: 'Check your connection, then try again.',
+    icon: 'alert',
+    tone: 'negative',
+    action: 'reload',
+  },
+  slowStart: {
+    title: 'Taking longer than usual',
+    message: 'The analysis is taking longer than usual to start. Please try again in a minute.',
+    icon: 'clock',
+    tone: 'info',
+    action: 'retry',
+  },
+  monthlyLimit: {
+    title: 'Monthly limit reached',
+    message: 'No more analyses can start this month. Existing reports are still available.',
+    icon: 'clock',
+    tone: 'warning',
+    action: 'search',
+  },
+  busy: {
+    title: 'Many requests right now',
+    message: 'Wait a moment, then try again.',
+    icon: 'busy',
+    tone: 'info',
+    action: 'retry',
+  },
+  notStarted: {
+    title: 'The analysis could not start',
+    message: 'Please try again later.',
+    icon: 'alert',
+    tone: 'negative',
+    action: 'retry',
+  },
+} as const satisfies Record<string, Refusal>;
+
+function dailyLimit(reply: AnalysisReply): Refusal {
+  return {
+    title: 'Daily limit reached',
+    message: `No more analyses can start today. The limit resets at midnight UTC${inHours(reply)}.`,
+    icon: 'clock',
+    tone: 'warning',
+    action: 'search',
+  };
+}
+
 @Component({
   selector: 'app-report-page',
-  imports: [RouterLink, ThemeColumns, TrendChart],
+  imports: [NgTemplateOutlet, RouterLink, ThemeColumns, TrendChart, Icon, HeroArt, StateCard],
   template: `
     @switch (state().kind) {
       @case ('loading') {
-        <p class="status" aria-live="polite">Loading report…</p>
-      }
-      @case ('not-found') {
-        <section class="status">
-          <h1>Game not found</h1>
-          <p>This is not a Steam app id. <a routerLink="/">Search for a game</a>.</p>
-        </section>
+        <app-state-card [appId]="artId()">
+          <p class="lead" aria-live="polite">Loading report…</p>
+        </app-state-card>
       }
       @case ('missing') {
-        <section class="status">
-          <img
-            class="capsule"
-            [src]="thumbnail()"
-            alt=""
-            width="231"
-            height="87"
-            (error)="hide($event)"
-          />
-          <h1>{{ name() }}</h1>
-          <p>No report yet. An analysis reads its Steam reviews and takes a few minutes.</p>
-          <button type="button" class="primary" (click)="request()">Analyze this game</button>
-        </section>
+        <app-state-card [appId]="id">
+          <ng-container *ngTemplateOutlet="game" />
+          <p class="lead">
+            No report yet. An analysis reads its Steam reviews and takes a few minutes.
+          </p>
+          <button type="button" class="button" (click)="request()">Analyze this game</button>
+        </app-state-card>
       }
       @case ('progress') {
-        <section class="status" aria-live="polite">
-          <img
-            class="capsule"
-            [src]="thumbnail()"
-            alt=""
-            width="231"
-            height="87"
-            (error)="hide($event)"
-          />
-          <h1>{{ name() }}</h1>
-          @if (step() === 'starting') {
-            <p>Starting up… this takes a few seconds.</p>
-          } @else {
-            <p>Analysis in progress. This page updates by itself.</p>
-            <ol class="steps">
-              @for (s of steps; track s.id; let i = $index) {
-                <li
-                  [class.done]="i < stepIndex()"
-                  [class.current]="i === stepIndex()"
-                  [attr.aria-current]="i === stepIndex() ? 'step' : null"
-                >
-                  {{ s.label }}
-                </li>
+        <app-state-card [appId]="id">
+          <ng-container *ngTemplateOutlet="game" />
+          <div aria-live="polite" class="progress">
+            @if (step() === 'starting') {
+              <h2>Starting up…</h2>
+              <p class="lead">This takes a few seconds.</p>
+            } @else {
+              <ol class="steps">
+                @for (s of steps; track s.id; let i = $index) {
+                  <li
+                    [class.done]="i < stepIndex()"
+                    [class.current]="i === stepIndex()"
+                    [attr.aria-current]="i === stepIndex() ? 'step' : null"
+                  >
+                    <span class="dot" aria-hidden="true">
+                      @if (i < stepIndex()) {
+                        <app-icon name="check" [size]="16" [weight]="2.6" />
+                      } @else {
+                        {{ i + 1 }}
+                      }
+                    </span>
+                    <span class="label">{{ s.label }}</span>
+                    <span class="when">{{
+                      i < stepIndex() ? 'Done' : i === stepIndex() ? 'In progress' : 'Next'
+                    }}</span>
+                  </li>
+                }
+              </ol>
+              <p class="lead small">This page updates by itself.</p>
+              @if (slow()) {
+                <p class="hint">Still running. You can leave and come back later.</p>
               }
-            </ol>
-            @if (slow()) {
-              <p class="hint">
-                Still running. You can leave and come back later: the report will be here.
-              </p>
             }
-          }
-        </section>
-      }
-      @case ('failed') {
-        <section class="status" role="alert">
-          <h1>{{ name() }}</h1>
-          <p>The last analysis could not be completed.</p>
-          <button type="button" class="primary" (click)="request()">Try again</button>
-        </section>
+          </div>
+        </app-state-card>
       }
       @case ('refused') {
-        <section class="status" role="alert">
-          <h1>{{ name() }}</h1>
-          <p>{{ refusal() }} <a routerLink="/">Back to search</a>.</p>
-        </section>
-      }
-      @case ('error') {
-        <section class="status" role="alert">
-          <h1>Report unavailable</h1>
-          <p>{{ errorMessage() }} <a routerLink="/">Back to search</a>.</p>
-        </section>
+        @if (refusal(); as r) {
+          <app-state-card [appId]="artId()">
+            @if (id) {
+              <ng-container *ngTemplateOutlet="game" />
+            }
+            <span class="tile" [class]="r.tone"><app-icon [name]="r.icon" [size]="28" /></span>
+            <div class="refusal" role="alert">
+              @if (id) {
+                <h2>{{ r.title }}</h2>
+              } @else {
+                <h1>{{ r.title }}</h1>
+              }
+              <p class="lead">{{ r.message }}</p>
+            </div>
+            @switch (r.action) {
+              @case ('retry') {
+                <button type="button" class="button" (click)="request()">Try again</button>
+              }
+              @case ('reload') {
+                <button type="button" class="button" (click)="reload()">Try again</button>
+              }
+              @default {
+                <a routerLink="/" class="button secondary">Search another game</a>
+              }
+            }
+          </app-state-card>
+        }
       }
       @case ('ready') {
         @if (report(); as r) {
-          <header class="summary">
-            <h1>{{ r.name }}</h1>
-            <p class="figure">
-              <span class="hero">{{ pct(r.totals.positivePercent) }}</span> positive
-            </p>
-            <p class="meta">
-              {{ int(r.totals.reviews) }} English reviews since {{ date(r.reviewsSince) }}
-              @if (r.reviewsSince < r.releaseDate) {
-                (including early access; released {{ date(r.releaseDate) }})
-              }
-              · data as of {{ date(r.asOf) }}
-            </p>
-            @if (stale()) {
-              <p class="meta">
-                This report is more than {{ freshDays }} days old.
-                <button type="button" class="link" (click)="request()">Update it</button>
-              </p>
-            }
+          <header class="hero">
+            <app-hero-art [appId]="r.appId" />
+            <div class="wrap hero-grid">
+              <div class="identity">
+                <h1>{{ r.name }}</h1>
+                <dl>
+                  <div>
+                    <dt>English reviews</dt>
+                    <dd>{{ int(r.totals.reviews) }}</dd>
+                  </div>
+                  <div>
+                    <dt>Since</dt>
+                    <dd>{{ date(r.reviewsSince) }}</dd>
+                  </div>
+                  <div>
+                    <dt>Data as of</dt>
+                    <dd>{{ date(r.asOf) }}</dd>
+                  </div>
+                </dl>
+                @if (r.reviewsSince < r.releaseDate) {
+                  <p class="early">Includes early access; released {{ date(r.releaseDate) }}.</p>
+                }
+              </div>
+              <div class="score">
+                <p class="figure">
+                  <span class="big">{{ pct(r.totals.positivePercent) }}</span>
+                  <span>positive</span>
+                </p>
+                <div class="split" aria-hidden="true">
+                  <div class="pos" [style.width.%]="r.totals.positivePercent"></div>
+                  <div class="neg"></div>
+                </div>
+                <div class="split-legend">
+                  <span class="pos"><app-icon name="thumb-up" [size]="16" />Recommended</span>
+                  <span class="neg"
+                    >Not recommended {{ pct(100 - r.totals.positivePercent) }}
+                    <app-icon name="thumb-down" [size]="16"
+                  /></span>
+                </div>
+              </div>
+            </div>
           </header>
 
-          <app-theme-columns [report]="r" />
-
-          <section class="trend" aria-labelledby="trend-title">
-            <h2 id="trend-title">Positive reviews over time</h2>
-            <app-trend-chart [monthly]="r.monthly" [asOf]="r.asOf" />
-          </section>
+          <div class="wrap body">
+            @if (stale()) {
+              <div class="stale" role="note">
+                <app-icon name="clock" [size]="22" />
+                <span
+                  ><strong>This report is older than {{ freshDays }} days.</strong> Its data is from
+                  {{ date(r.asOf) }}.</span
+                >
+                <button type="button" class="button small" (click)="request()">Update it</button>
+              </div>
+            }
+            <app-theme-columns [report]="r" />
+            <section class="trend" aria-labelledby="trend-title">
+              <h2 id="trend-title">Positive reviews over time</h2>
+              <app-trend-chart [monthly]="r.monthly" [asOf]="r.asOf" />
+            </section>
+          </div>
         }
       }
     }
+
+    <ng-template #game>
+      <div class="game">
+        @if (!capsuleMissing()) {
+          <img
+            class="capsule"
+            [src]="thumbnail()"
+            alt=""
+            width="231"
+            height="87"
+            (error)="capsuleMissing.set(true)"
+          />
+        }
+        <h1>{{ displayName() }}</h1>
+      </div>
+    </ng-template>
   `,
   styles: `
-    .status {
-      margin-top: 12vh;
-      text-align: center;
-      color: var(--text-muted);
+    :host {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--page);
     }
-    .status h1 {
-      color: var(--text);
-      margin-bottom: 8px;
+    h2 {
+      font-size: 1.5rem;
     }
-    .summary {
-      margin: 24px 0 28px;
-    }
-    h1 {
-      font-size: clamp(2rem, 5vw, 2.75rem);
-    }
-    .figure {
-      margin: 12px 0 4px;
-      font-size: 1.125rem;
-      color: var(--text-muted);
-    }
-    .hero {
-      font-size: 3rem;
-      font-weight: 600;
-      color: var(--text);
-      letter-spacing: -0.02em;
-    }
-    .meta {
+    .lead {
       margin: 0;
+      font-size: 1.0625rem;
+      line-height: 1.55;
       color: var(--text-muted);
+    }
+    .lead.small {
+      font-size: 0.9375rem;
+    }
+    .game {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .game h1 {
+      font-size: 2.25rem;
+      line-height: 1.15;
+      overflow-wrap: anywhere;
     }
     .capsule {
-      display: block;
-      margin: 0 auto 16px;
-      width: 231px;
-      height: 87px;
+      max-width: 100%;
+      height: auto;
       border-radius: 8px;
       background: var(--grid);
     }
-    .primary {
-      margin-top: 8px;
-      padding: 12px 22px;
-      font: inherit;
-      font-weight: 600;
-      color: #fff;
-      background: var(--accent);
-      border: 0;
-      border-radius: var(--radius);
-      cursor: pointer;
+    .button {
+      align-self: center;
     }
-    .link {
-      padding: 0;
-      font: inherit;
+    .tile {
+      align-self: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      background: var(--accent-soft);
       color: var(--accent);
-      background: none;
-      border: 0;
-      text-decoration: underline;
-      cursor: pointer;
+    }
+    .tile.warning {
+      background: var(--warning-bg);
+      color: var(--warning-ink);
+    }
+    .tile.negative {
+      background: var(--negative-soft);
+      color: var(--negative);
+    }
+    .refusal {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .refusal h1 {
+      font-size: 1.5rem;
+    }
+    .progress {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
     }
     .steps {
-      display: inline-flex;
+      display: flex;
       flex-direction: column;
-      gap: 6px;
-      margin: 8px auto 0;
+      gap: 8px;
+      margin: 0;
       padding: 0;
       list-style: none;
       text-align: left;
     }
-    .steps li::before {
-      content: '○';
-      display: inline-block;
-      width: 1.5em;
-    }
-    .steps li.done::before {
-      content: '✓';
+    .steps li {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-height: 56px;
+      padding: 0 12px;
+      border-radius: 12px;
+      color: var(--text);
     }
     .steps li.current {
-      color: var(--text);
+      background: var(--accent-soft);
       font-weight: 600;
     }
-    .steps li.current::before {
-      content: '●';
+    .dot {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 2px solid var(--accent-line);
+      color: var(--text-muted);
+      font: 600 0.9375rem var(--font-body);
+    }
+    .done .dot {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .current .dot {
+      border-color: var(--accent);
       color: var(--accent);
     }
+    .label {
+      flex: 1;
+    }
+    .when {
+      font-size: 0.8125rem;
+      font-weight: 400;
+      color: var(--text-muted);
+    }
     .hint {
-      margin-top: 16px;
+      margin: 0;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--page);
+      color: var(--text);
+      font-size: 0.9375rem;
+    }
+
+    /* Report */
+    .hero {
+      position: relative;
+      color: var(--on-dark);
+      overflow: hidden;
+    }
+    .hero-grid {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
+      gap: 40px;
+      align-items: end;
+      padding-top: 148px;
+      padding-bottom: 40px;
+    }
+    .identity {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+    .identity h1 {
+      font-size: 4.5rem;
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+      overflow-wrap: anywhere;
+    }
+    dl {
+      margin: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 32px;
+    }
+    dt {
+      font-size: 0.8125rem;
+      color: var(--on-dark-muted);
+    }
+    dd {
+      margin: 2px 0 0;
+      font: 700 1.375rem var(--font-heading);
+    }
+    .early {
+      margin: 0;
+      font-size: 0.875rem;
+      color: var(--on-dark-muted);
+    }
+    .score {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 24px;
+      background: rgba(11, 16, 32, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 20px;
+    }
+    .figure {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      margin: 0;
+      font-size: 1.125rem;
+      color: var(--on-dark-muted);
+    }
+    .figure .big {
+      font: 700 4.75rem/1 var(--font-heading);
+      letter-spacing: -0.03em;
+      color: var(--on-dark);
+    }
+    .split {
+      display: flex;
+      gap: 3px;
+      height: 12px;
+    }
+    .split .pos {
+      background: var(--positive-on-dark);
+      border-radius: 6px 2px 2px 6px;
+    }
+    .split .neg {
+      flex: 1;
+      background: var(--negative-on-dark);
+      border-radius: 2px 6px 6px 2px;
+    }
+    .split-legend {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 0.8125rem;
+    }
+    .split-legend span {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .split-legend .pos {
+      color: #b8c7ff;
+    }
+    .split-legend .neg {
+      color: #ffc28f;
+    }
+    .body {
+      display: flex;
+      flex-direction: column;
+      gap: 32px;
+      padding-top: 32px;
+      padding-bottom: 48px;
+    }
+    .stale {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--warning-bg);
+      border: 1px solid var(--warning-line);
+      border-radius: var(--radius-card);
+      color: #4a3300;
+      font-size: 0.9375rem;
+    }
+    .stale app-icon {
+      color: var(--warning-ink);
+    }
+    .stale span {
+      flex: 1;
+    }
+    .button.small {
+      min-height: 44px;
+      padding: 0 20px;
       font-size: 0.9375rem;
     }
     .trend {
-      margin-top: 32px;
-      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 24px 20px;
       background: var(--surface);
       border: 1px solid var(--line);
-      border-radius: var(--radius);
+      border-radius: 20px;
     }
     .trend h2 {
-      font-size: 1.25rem;
-      margin-bottom: 16px;
+      font-size: 1.375rem;
+    }
+    @media (max-width: 820px) {
+      .hero-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+        padding-top: 100px;
+      }
+      .identity h1 {
+        font-size: 2.75rem;
+      }
+      .figure .big {
+        font-size: 3.5rem;
+      }
+      .stale {
+        flex-wrap: wrap;
+      }
     }
   `,
 })
@@ -273,7 +593,7 @@ export class ReportPage {
   protected readonly freshDays = FRESH_DAYS;
   private requestId = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private id = 0;
+  protected id = 0;
 
   protected report = () => {
     const s = this.state();
@@ -294,13 +614,13 @@ export class ReportPage {
   };
   protected refusal = () => {
     const s = this.state();
-    return s.kind === 'refused' ? s.message : '';
-  };
-  protected errorMessage = () => {
-    const s = this.state();
-    return s.kind === 'error' ? s.message : '';
+    return s.kind === 'refused' ? s.refusal : null;
   };
   protected thumbnail = () => thumbnailUrl(this.id);
+  protected readonly capsuleMissing = signal(false);
+  /** The game's art behind the band, once the id is known to be valid. */
+  protected artId = () => (this.id > 0 ? this.id : null);
+  protected displayName = () => this.name() || `Steam app ${this.id}`;
   protected pct = formatPercent;
   protected int = formatInteger;
   protected date = formatDate;
@@ -320,8 +640,8 @@ export class ReportPage {
       .subscribe((appId) => void this.load(appId));
   }
 
-  protected hide(event: Event): void {
-    (event.target as HTMLImageElement).style.visibility = 'hidden';
+  protected reload(): void {
+    void this.load(String(this.id));
   }
 
   private async load(rawAppId: string): Promise<void> {
@@ -331,13 +651,13 @@ export class ReportPage {
     this.title.setTitle('GameLens');
 
     if (!/^\d{1,10}$/.test(rawAppId) || Number(rawAppId) < 1 || Number(rawAppId) > 2_147_483_647) {
-      this.state.set({ kind: 'not-found' });
+      this.id = 0;
+      this.refuse(REFUSALS.notFound);
       this.title.setTitle('Not found · GameLens');
       return;
     }
     this.id = Number(rawAppId);
-    if (this.name() === '') this.name.set(`Steam app ${this.id}`);
-
+    this.capsuleMissing.set(false);
     try {
       const report = await this.data.findReport(this.id);
       if (!run()) return;
@@ -345,11 +665,20 @@ export class ReportPage {
         this.show(report);
         return;
       }
+      if (this.name() === '') {
+        // A direct link: the name comes from the catalog's id index (never the database).
+        void this.data.findName(this.id).then((name) => {
+          if (run() && name && this.name() === '') {
+            this.name.set(name);
+            if (this.state().kind !== 'ready') this.title.setTitle(`${name} · GameLens`);
+          }
+        });
+      }
       const status = await this.data.getStatus(this.id);
       if (!run()) return;
-      this.title.setTitle(`${this.name()} · GameLens`);
+      this.title.setTitle(`${this.displayName()} · GameLens`);
       if (status && isAbandoned(status)) {
-        this.state.set({ kind: 'failed' });
+        this.refuse(REFUSALS.failed);
       } else if (status && (ACTIVE_STATES.has(status.state) || status.state === 'ready')) {
         this.poll(
           run,
@@ -357,14 +686,11 @@ export class ReportPage {
           status.state === 'ready' ? 'analyzing' : (status.state as Progress),
         );
       } else {
-        this.state.set({ kind: status?.state === 'failed' ? 'failed' : 'missing' });
+        if (status?.state === 'failed') this.refuse(REFUSALS.failed);
+        else this.state.set({ kind: 'missing' });
       }
     } catch {
-      if (run())
-        this.state.set({
-          kind: 'error',
-          message: 'The report could not be loaded. Please try again later.',
-        });
+      if (run()) this.refuse(REFUSALS.loadFailed);
     }
   }
 
@@ -395,27 +721,25 @@ export class ReportPage {
           );
           return;
         }
-        this.refuse('It is taking longer than usual to start. Please try again in a minute.');
+        this.refuse(REFUSALS.slowStart);
         return;
       case 'daily-limit':
-        this.refuse(
-          `Today's limit of new analyses is reached. It resets at midnight UTC${inHours(reply)}.`,
-        );
+        this.refuse(dailyLimit(reply));
         return;
       case 'monthly-limit':
-        this.refuse("This month's limit of new analyses is reached. It resets on the 1st (UTC).");
+        this.refuse(REFUSALS.monthlyLimit);
         return;
       case 'busy':
-        this.refuse('Many requests right now. Please try again in a few seconds.');
+        this.refuse(REFUSALS.busy);
         return;
       case 'failed':
-        this.state.set({ kind: 'failed' });
+        this.refuse(REFUSALS.failed);
         return;
       case 'unknown-game':
-        this.refuse('Steam does not list this app as a game.');
+        this.refuse(REFUSALS.unknownGame);
         return;
       default:
-        this.refuse('The analysis could not be started. Please try again later.');
+        this.refuse(REFUSALS.notStarted);
     }
   }
 
@@ -434,15 +758,11 @@ export class ReportPage {
           // A 404 may stay cached at the edge for a few seconds after the report appears.
           if (report) this.show(report);
           else if (missingReports < 6) this.poll(run, since, 'analyzing', missingReports + 1);
-          else
-            this.state.set({
-              kind: 'error',
-              message: 'The report is ready but could not be loaded. Please reload the page.',
-            });
+          else this.refuse(REFUSALS.loadFailed);
           return;
         }
         if (status?.state === 'failed' || (status && isAbandoned(status))) {
-          this.state.set({ kind: 'failed' });
+          this.refuse(REFUSALS.failed);
           return;
         }
         this.poll(
@@ -465,8 +785,8 @@ export class ReportPage {
     this.state.set({ kind: 'ready', report, stale: ageDays > FRESH_DAYS });
   }
 
-  private refuse(message: string): void {
-    this.state.set({ kind: 'refused', message });
+  private refuse(refusal: Refusal): void {
+    this.state.set({ kind: 'refused', refusal });
   }
 
   /** Starts a new run: stops the previous one's timer, and returns "is this run still current?". */

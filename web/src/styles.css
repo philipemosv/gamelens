@@ -6,20 +6,33 @@
 @import '@fontsource/inter/600.css';
 
 :root {
+  /* Palette of the redesign (component sheet, D-046). Positive and negative always carry a label or icon too. */
+  --ink: #0b1020;
   --accent: #2447d8;
-  --accent-soft: #e8ecfb;
+  --accent-hover: #1a33a8;
+  --accent-soft: #e4e9fc;
+  --accent-line: #b9c2e6;
+  --negative: #a8430a;
+  --negative-soft: #fbe9dc;
   --text: #111827;
   --text-muted: #4b5563;
   --surface: #ffffff;
-  --page: #f8f9fb;
-  --line: #e5e7eb;
-  --grid: #eef0f3;
-  --warning-bg: #fff8e6;
-  --warning-line: #f0d48a;
+  --page: #f3f5fb;
+  --line: #dee2f0;
+  --grid: #e7eaf5;
+  --warning-bg: #fff0c2;
+  --warning-ink: #6b4a00;
+  --warning-line: #e9cf7a;
+  --on-dark: #ffffff;
+  --on-dark-muted: #c3cae4;
+  --positive-on-dark: #8ea8ff;
+  --negative-on-dark: #ffae6b;
 
   --font-heading: 'Space Grotesk', system-ui, sans-serif;
   --font-body: 'Inter', system-ui, sans-serif;
   --radius: 12px;
+  --radius-card: 16px;
+  --shadow-card: 0 16px 40px rgba(11, 16, 32, 0.12);
 
   color-scheme: light;
 }
@@ -57,6 +70,54 @@ a {
 :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Page content column: 1160 px wide, 32 px gutters (16 px on small screens). */
+.wrap {
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding-left: 32px;
+  padding-right: 32px;
+}
+
+@media (max-width: 820px) {
+  .wrap {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+
+/* Buttons shared by every page. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: #fff;
+  font: 600 1rem var(--font-body);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--accent-hover);
+  color: #fff;
+}
+
+.button.secondary {
+  border: 1px solid var(--accent-line);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.button.secondary:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .visually-hidden {

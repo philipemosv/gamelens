@@ -206,6 +206,18 @@ describe('GameSearch', () => {
     expect(img.getAttribute('alt')).toBe('');
   });
 
+  it('shows the initials of a game whose capsule Steam does not have', async () => {
+    await type('cele');
+    await new Promise((r) => setTimeout(r, GameSearch.DEBOUNCE_MS + 10));
+    await fixture.whenStable();
+
+    options()[0].querySelector('img')!.dispatchEvent(new Event('error'));
+    await fixture.whenStable();
+
+    expect(options()[0].querySelector('img')).toBeNull();
+    expect(options()[0].querySelector('.initials')?.textContent).toBe('C');
+  });
+
   it('downloads only the shard of the last query when typing fast', async () => {
     await type('cel');
     await type('celes');

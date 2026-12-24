@@ -57,25 +57,12 @@ export function linearScale(
 }
 
 /**
- * Y domain for "% positive": always ends at 100, starts at the tens below the lowest month.
- * A line chart may start above zero (unlike bars); starting at 0 would flatten a 85→95% change.
+ * The percent axis always runs from 0 to 100 (D-046): the area under the line encodes the share,
+ * and an area must start at zero. Zooming in made small dips look like collapses.
  */
-export function percentDomain(points: readonly ChartPoint[]): [number, number] {
-  // The partial month is left out: one negative review on day 1 (0%) must not flatten the history.
-  const values = points
-    .filter((p) => !p.partial)
-    .map((p) => p.percent)
-    .filter((v): v is number => v !== null);
-  if (values.length === 0) return [0, 100];
-  return [Math.max(0, Math.floor((Math.min(...values) - 2) / 10) * 10), 100];
-}
+export const PERCENT_DOMAIN: readonly [number, number] = [0, 100];
 
-export function percentTicks([min, max]: readonly [number, number]): number[] {
-  const step = max - min <= 30 ? 5 : max - min <= 60 ? 10 : 20;
-  const ticks: number[] = [];
-  for (let v = min; v <= max; v += step) ticks.push(v);
-  return ticks;
-}
+export const PERCENT_TICKS: readonly number[] = [0, 25, 50, 75, 100];
 
 /** Smallest 1, 2 or 5 × 10^k that is at least n: a clean top for the volume axis. */
 export function niceCeil(n: number): number {
@@ -120,6 +107,34 @@ export function linePaths(
       : null;
 
   return { solid, partial };
+}
+
+/** One filled area per run of consecutive complete months with reviews, down to the 0% line. */
+export function areaPaths(
+  points: readonly ChartPoint[],
+  x: (i: number) => number,
+  y: Scale,
+): string[] {
+  const areas: string[] = [];
+  let run: number[] = [];
+  const flush = () => {
+    if (run.length > 0) {
+      const top = run.map(
+        (i, k) => `${k === 0 ? 'M' : 'L'}${round(x(i))},${round(y(points[i].percent!))}`,
+      );
+      const base = round(y(0));
+      areas.push(
+        `${top.join(' ')} L${round(x(run[run.length - 1]))},${base} L${round(x(run[0]))},${base} Z`,
+      );
+    }
+    run = [];
+  };
+  points.forEach((p, i) => {
+    if (p.percent === null || p.partial) flush();
+    else run.push(i);
+  });
+  flush();
+  return areas;
 }
 
 /** Minimum horizontal room for one year label ("2024" at 12px plus a gap). */

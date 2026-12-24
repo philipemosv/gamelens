@@ -28,8 +28,9 @@ import {
   linearScale,
   nearestIndex,
   niceCeil,
-  percentDomain,
-  percentTicks,
+  PERCENT_DOMAIN,
+  PERCENT_TICKS,
+  areaPaths,
   round1,
   toPoints,
   yearTicks,
@@ -84,6 +85,9 @@ const AXIS_HEIGHT = 24;
             [textContent]="tick + '%'"
           ></text>
         }
+        @for (d of areas(); track $index) {
+          <path class="area" [attr.d]="d" />
+        }
         @for (d of lines().solid; track $index) {
           <path class="line" [attr.d]="d" />
         }
@@ -92,15 +96,6 @@ const AXIS_HEIGHT = 24;
         }
         @if (partialMarker(); as m) {
           <circle class="partial-dot" [attr.cx]="m.x" [attr.cy]="m.y" r="4" />
-        }
-        @if (endLabel(); as e) {
-          <text
-            class="end-label"
-            [attr.x]="e.x"
-            [attr.y]="e.y - 10"
-            text-anchor="end"
-            [textContent]="e.text"
-          ></text>
         }
         @if (activePoint(); as a) {
           <line
@@ -116,6 +111,9 @@ const AXIS_HEIGHT = 24;
         }
       </svg>
 
+      <p class="volume-head" aria-hidden="true" [style.padding-left.px]="plot().left">
+        <span>Reviews per month</span><span>Peak {{ peak() }}</span>
+      </p>
       <svg
         [attr.width]="width()"
         [attr.height]="volumeHeight + axisHeight"
@@ -234,8 +232,12 @@ const AXIS_HEIGHT = 24;
       overflow: visible;
       touch-action: pan-y;
     }
-    svg + svg {
-      margin-top: 20px;
+    .volume-head {
+      display: flex;
+      justify-content: space-between;
+      margin: 18px 0 4px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
     }
     .grid {
       stroke: var(--grid);
@@ -245,6 +247,10 @@ const AXIS_HEIGHT = 24;
       fill: var(--text-muted);
       font-size: 12px;
       font-variant-numeric: tabular-nums;
+    }
+    .area {
+      fill: var(--accent);
+      fill-opacity: 0.08;
     }
     .line {
       fill: none;
@@ -262,12 +268,6 @@ const AXIS_HEIGHT = 24;
       stroke: var(--accent);
       stroke-width: 2;
     }
-    .end-label {
-      fill: var(--text);
-      font-size: 12px;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-    }
     .crosshair {
       stroke: var(--text-muted);
       stroke-width: 1;
@@ -278,14 +278,13 @@ const AXIS_HEIGHT = 24;
       stroke-width: 2;
     }
     .bar {
-      fill: var(--accent);
-      opacity: 0.85;
+      fill: #7a85ab;
     }
     .bar.partial {
-      opacity: 0.35;
+      fill: #a9b1cc;
     }
     .bar.active {
-      opacity: 1;
+      fill: var(--accent);
     }
     .tooltip {
       position: absolute;
@@ -314,9 +313,24 @@ const AXIS_HEIGHT = 24;
       margin: 12px 0 8px;
     }
     details summary {
-      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 16px;
+      border: 1px solid var(--accent-line);
+      border-radius: 10px;
+      background: var(--surface);
       color: var(--accent);
       font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+      list-style: none;
+    }
+    details summary::-webkit-details-marker {
+      display: none;
+    }
+    details summary:hover {
+      background: var(--accent-soft);
     }
     .table-wrap {
       max-height: 320px;
@@ -370,11 +384,10 @@ export class TrendChart {
     top: 12,
     height: PERCENT_HEIGHT - 24,
   }));
-  private readonly domain = computed(() => percentDomain(this.points()));
-  protected readonly percentTicks = computed(() => percentTicks(this.domain()));
-  /** Values below the domain (only possible for the partial month) sit on the bottom edge. */
+  protected readonly percentTicks = () => PERCENT_TICKS;
+  /** Clamped to 0–100 as a guard against malformed data. */
   protected readonly yPercent = computed(() => {
-    const [min, max] = this.domain();
+    const [min, max] = PERCENT_DOMAIN;
     const scale = linearScale([min, max], [this.plot().top + this.plot().height, this.plot().top]);
     return (v: number) => scale(Math.min(max, Math.max(min, v)));
   });
@@ -384,6 +397,10 @@ export class TrendChart {
   protected readonly volumeMaxLabel = computed(() => formatCompact(this.volumeMax()));
   protected readonly x = (i: number) => bandCenter(i, this.points().length, this.plot());
   protected readonly lines = computed(() => linePaths(this.points(), this.x, this.yPercent()));
+  protected readonly areas = computed(() => areaPaths(this.points(), this.x, this.yPercent()));
+  protected readonly peak = computed(() =>
+    formatInteger(Math.max(0, ...this.points().map((p) => p.total))),
+  );
   protected readonly years = computed(() =>
     yearTicks(this.points(), bandWidth(this.points().length, this.plot())),
   );
@@ -408,21 +425,6 @@ export class TrendChart {
     return last?.partial && last.percent !== null
       ? { x: this.x(pts.length - 1), y: this.yPercent()(last.percent) }
       : null;
-  });
-
-  /** Direct label on the latest complete month: the one value worth printing on the chart. */
-  protected readonly endLabel = computed(() => {
-    const pts = this.points();
-    for (let i = pts.length - 1; i >= 0; i--) {
-      const p = pts[i];
-      if (!p.partial && p.percent !== null)
-        return {
-          x: this.x(i),
-          y: this.yPercent()(p.percent),
-          text: formatPercent(round1(p.percent)),
-        };
-    }
-    return null;
   });
 
   protected readonly activePoint = computed(() => {

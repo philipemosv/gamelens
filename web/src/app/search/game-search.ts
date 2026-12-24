@@ -1,9 +1,10 @@
 import { Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
 
-import { CatalogGame, matchesQuery, rank, shardKey, thumbnailUrl } from '../data/catalog';
+import { CatalogGame, initials, matchesQuery, rank, shardKey, thumbnailUrl } from '../data/catalog';
 import { GameIndexEntry } from '../data/contract';
 import { GameDataService } from '../data/game-data.service';
 import { formatInteger } from '../shared/format';
+import { Icon } from '../shared/icon';
 
 /** One line of the list: a game with a report (reviews known) or any Steam game (reviews null). */
 export interface Suggestion {
@@ -49,27 +50,31 @@ export function filterGames(games: readonly GameIndexEntry[], query: string): Ga
  */
 @Component({
   selector: 'app-game-search',
+  imports: [Icon],
   template: `
     <div class="combo">
       <label for="game-search" class="visually-hidden">Game name</label>
-      <input
-        id="game-search"
-        type="text"
-        role="combobox"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder="Type a game, e.g. Hades"
-        aria-autocomplete="list"
-        aria-controls="game-suggestions"
-        [attr.aria-expanded]="open()"
-        [attr.aria-activedescendant]="open() && active() >= 0 ? 'game-option-' + active() : null"
-        [value]="query()"
-        (input)="onInput($event)"
-        (focus)="open.set(true)"
-        (click)="open.set(true)"
-        (blur)="open.set(false)"
-        (keydown)="onKeydown($event)"
-      />
+      <div class="field">
+        <app-icon name="search" />
+        <input
+          id="game-search"
+          type="text"
+          role="combobox"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Type a game, e.g. Hades"
+          aria-autocomplete="list"
+          aria-controls="game-suggestions"
+          [attr.aria-expanded]="open()"
+          [attr.aria-activedescendant]="open() && active() >= 0 ? 'game-option-' + active() : null"
+          [value]="query()"
+          (input)="onInput($event)"
+          (focus)="open.set(true)"
+          (click)="open.set(true)"
+          (blur)="open.set(false)"
+          (keydown)="onKeydown($event)"
+        />
+      </div>
       @if (open()) {
         <ul id="game-suggestions" role="listbox" aria-label="Suggestions">
           @for (game of matches(); track game.appId; let i = $index) {
@@ -82,18 +87,29 @@ export function filterGames(games: readonly GameIndexEntry[], query: string): Ga
               (click)="choose(game)"
               (mousemove)="active.set(i)"
             >
-              <img
-                class="thumb"
-                [src]="thumbnail(game.appId)"
-                alt=""
-                width="92"
-                height="35"
-                loading="lazy"
-                decoding="async"
-                (error)="hideThumbnail($event)"
-              />
-              <span class="name">{{ game.name }}</span>
-              <span class="count">{{ reviews(game) }}</span>
+              @if (missing().has(game.appId)) {
+                <span class="thumb initials" aria-hidden="true">{{ initialsOf(game.name) }}</span>
+              } @else {
+                <img
+                  class="thumb"
+                  [src]="thumbnail(game.appId)"
+                  alt=""
+                  width="92"
+                  height="35"
+                  loading="lazy"
+                  decoding="async"
+                  (error)="markMissing(game.appId)"
+                />
+              }
+              <span class="text">
+                <span class="name">{{ game.name }}</span>
+                <span class="count" [class.reported]="game.totalReviews !== null">
+                  @if (game.totalReviews !== null) {
+                    <app-icon name="logo" [size]="14" />
+                  }
+                  {{ reviews(game) }}
+                </span>
+              </span>
             </li>
           } @empty {
             <li class="empty" role="option" aria-disabled="true">
@@ -113,43 +129,60 @@ export function filterGames(games: readonly GameIndexEntry[], query: string): Ga
     .combo {
       position: relative;
     }
-    input {
-      width: 100%;
-      padding: 16px 20px;
-      font: inherit;
-      font-size: 1.125rem;
-      color: var(--text);
+    .field {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 18px;
       background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
-      box-shadow: 0 1px 2px rgb(17 24 39 / 0.04);
+      border-radius: var(--radius-card);
+      color: var(--accent);
     }
-    input:focus {
-      outline: none;
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px var(--accent-soft);
+    .field:focus-within {
+      box-shadow: 0 0 0 4px var(--positive-on-dark);
+    }
+    input {
+      flex: 1;
+      min-width: 0;
+      height: 64px;
+      border: 0;
+      outline: 0;
+      background: none;
+      font: 400 1.1875rem var(--font-body);
+      color: var(--text);
+    }
+    input::placeholder {
+      color: var(--text-muted);
     }
     ul {
       position: absolute;
       z-index: 10;
-      top: calc(100% + 6px);
+      top: calc(100% + 8px);
       left: 0;
       right: 0;
       margin: 0;
       padding: 6px;
       list-style: none;
       background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
-      box-shadow: 0 8px 24px rgb(17 24 39 / 0.08);
+      border-radius: var(--radius-card);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
     }
     li {
       display: flex;
       align-items: center;
       gap: 12px;
-      padding: 8px 10px;
-      border-radius: 8px;
+      min-height: 52px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      color: var(--text);
       cursor: pointer;
+    }
+    li:hover {
+      outline: 1px solid var(--accent-line);
+    }
+    li.active {
+      background: var(--accent-soft);
+      outline: 2px solid var(--accent);
     }
     .thumb {
       flex: none;
@@ -157,29 +190,54 @@ export function filterGames(games: readonly GameIndexEntry[], query: string): Ga
       height: 35px;
       border-radius: 4px;
       object-fit: cover;
-      /* Placeholder while loading, and where Steam has no capsule. */
+      /* Placeholder while loading. */
       background: var(--grid);
     }
-    li.active {
-      background: var(--accent-soft);
+    .initials {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #1d2550, #2447d8);
+      color: #fff;
+      font: 700 0.8125rem var(--font-heading);
+      letter-spacing: 0.04em;
     }
-    .name {
+    .text {
       flex: 1;
       min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .name {
+      min-width: 0;
       font-weight: 500;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
     }
     .count {
       flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       color: var(--text-muted);
-      font-size: 0.9375rem;
+      font-size: 0.8125rem;
       font-variant-numeric: tabular-nums;
+    }
+    .count.reported {
+      color: var(--accent);
+      font-weight: 600;
     }
     .empty {
       color: var(--text-muted);
       cursor: default;
+    }
+    @media (max-width: 600px) {
+      .text {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+      }
     }
   `,
 })
@@ -219,10 +277,14 @@ export class GameSearch {
 
   protected thumbnail = thumbnailUrl;
 
-  /** Keeps the grey placeholder box where Steam has no capsule. */
-  protected hideThumbnail(event: Event): void {
-    (event.target as HTMLImageElement).style.visibility = 'hidden';
+  /** Games whose capsule failed to load: they show initials instead. */
+  protected readonly missing = signal<ReadonlySet<number>>(new Set());
+
+  protected markMissing(appId: number): void {
+    this.missing.update((s) => new Set(s).add(appId));
   }
+
+  protected initialsOf = initials;
 
   protected onInput(event: Event): void {
     this.query.set((event.target as HTMLInputElement).value);

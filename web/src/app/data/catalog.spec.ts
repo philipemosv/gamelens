@@ -1,4 +1,13 @@
-import { matchesQuery, parseCatalogPointer, parseShard, rank, shardKey, words } from './catalog';
+import {
+  idShard,
+  initials,
+  matchesQuery,
+  parseCatalogPointer,
+  parseShard,
+  rank,
+  shardKey,
+  words,
+} from './catalog';
 
 describe('catalog search rules (mirror of CatalogIndex in C#)', () => {
   it('splits names into plain lower-case words', () => {
@@ -41,5 +50,17 @@ describe('catalog search rules (mirror of CatalogIndex in C#)', () => {
       parseCatalogPointer({ schemaVersion: 1, version: '20261228T060000Z', games: 2 }).version,
     ).toBe('20261228T060000Z');
     expect(() => parseCatalogPointer({ schemaVersion: 1, version: '../x', games: 2 })).toThrow();
+  });
+
+  it('makes initials from up to two words, skipping stop words', () => {
+    expect(initials('The Outer Wilds Tour')).toBe('OW');
+    expect(initials('Celeste')).toBe('C');
+    expect(initials('東方')).toBe('?');
+  });
+
+  it('puts each game in the id shard of its app id divided by 10,000', () => {
+    expect([idShard(570), idShard(9_999), idShard(10_000), idShard(1_285_190)]).toEqual([
+      0, 0, 1, 128,
+    ]);
   });
 });

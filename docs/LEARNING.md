@@ -375,6 +375,12 @@ A 210,000-name catalog is too big to download, and a search endpoint would wake 
 ### CloudFront as a narrow proxy
 Thumbnails come from Steam's CDN through our CloudFront, so the page loads images only from its own domain. A CloudFront Function (JavaScript at the edge, before the cache) allows only the exact capsule path and rejects everything else, so the distribution cannot be used to fetch arbitrary Steam files.
 
+### A second index over the same static files (stage 6, D-046)
+The name shards answer "which games start with these letters?", but not "what is the name of app 504230?", which a direct link needs. Instead of a database call (which would wake Aurora for one name), the importer writes a second set of files grouped by `floor(appId / 10000)`: about 430 files, and the page reads exactly one. It is the same data indexed two ways, like a table with a clustered index on the id and a nonclustered index on the name in SQL Server. Both are rebuilt together in the same versioned folder, so they never disagree.
+
+### Decorative images that never slow the page (stage 6, D-046)
+The game's key art is large (up to 600 KB) and only decoration. `alt=""` hides it from screen readers; `fetchpriority="low"` tells the browser to fetch the report data and fonts first; it fades in when loaded, and a missing image (`error` event) swaps in drawn shapes. The text on top sits on a dark gradient, so it stays readable whatever the picture is. Comparison: loading a non-critical resource lazily after the main query returns, instead of joining it into the query.
+
 ### Integration tests with Testcontainers
 Fakes cannot check SQL. Testcontainers starts a throwaway PostgreSQL with pgvector in Docker, the tests apply the real migrations and run the real function, including concurrent calls. They are opt-in (`GAMELENS_DB_TESTS=1`) and run in their own CI step, so normal unit tests stay offline and fast. Comparison: tests against a LocalDB or a SQL Server container instead of EF's in-memory provider.
 

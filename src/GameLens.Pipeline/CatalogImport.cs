@@ -60,10 +60,13 @@ public sealed partial class CatalogImportJob(
 
         var now = time.GetUtcNow();
         var version = now.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
-        var shards = CatalogIndex.Build(games.Select(g => new CatalogEntry(g.AppId, g.Name)));
-        await Parallel.ForEachAsync(shards, new ParallelOptions { MaxDegreeOfParallelism = UploadParallelism, CancellationToken = cancellationToken },
-            async (shard, ct) => await site.PutAsync("data/" + CatalogIndex.ShardPath(version, shard.Key), CatalogIndex.SerializeShard(shard.Value),
-                ShardHeaders, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        var entries = games.Select(g => new CatalogEntry(g.AppId, g.Name)).ToList();
+        var shards = CatalogIndex.Build(entries);
+        var files = shards.Select(s => (Key: CatalogIndex.ShardPath(version, s.Key), Games: s.Value))
+            .Concat(CatalogIndex.BuildIdShards(entries).Select(s => (Key: CatalogIndex.IdShardPath(version, s.Key), Games: s.Value)));
+        await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = UploadParallelism, CancellationToken = cancellationToken },
+            async (file, ct) => await site.PutAsync("data/" + file.Key, CatalogIndex.SerializeShard(file.Games), ShardHeaders, ct)
+                .ConfigureAwait(false)).ConfigureAwait(false);
 
         await site.PutAsync("data/" + CatalogIndex.PointerPath,
             CatalogIndex.Serialize(new CatalogPointer(CatalogIndex.SchemaVersion, version, games.Count, now)), PointerHeaders, cancellationToken)
@@ -77,8 +80,9 @@ public sealed partial class CatalogImportJob(
             keep.Add(CatalogIndex.ReadPointer(previous.Content).Version);
         }
 
+        // Any depth under an old version folder (name shards and ids/); never current.json or a folder that is not a version.
         var stale = (await site.ListAsync("data/catalog/", cancellationToken).ConfigureAwait(false))
-            .Where(k => k.Split('/') is [_, _, var folder, _] && !keep.Contains(folder))
+            .Where(k => k.Split('/') is ["data", "catalog", var folder, _, ..] && VersionFolder().IsMatch(folder) && !keep.Contains(folder))
             .ToList();
         if (stale.Count > 0)
         {
@@ -180,4 +184,7 @@ public sealed partial class CatalogImportJob(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Catalog: {Files} files of older versions deleted")]
     private partial void LogDeleted(int files);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\d{8}T\d{6}Z$")]
+    private static partial System.Text.RegularExpressions.Regex VersionFolder();
 }
