@@ -170,16 +170,27 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     [Fact]
-    public async Task Run_GroupingThatLeavesAThemeOut_FailsAndIsNotCached()
+    public async Task Run_GroupingThatListsAThemeTwice_IsRepaired_WithoutARetry()
+    {
+        _writer.Merge = [1, 2];
+        _writer.Repeat = 2;
+
+        var result = await RunAsync();
+
+        Assert.Equal(["Topics 1 and 2", "Topic 3"], result.Complaints.Select(t => t.Title));
+    }
+
+    [Fact]
+    public async Task Run_GroupingThatLeavesAThemeOut_IsRepaired_AndTheThemeIsKept()
     {
         _writer.Omit = 3;
 
-        await Assert.ThrowsAsync<ThemeAnalysisException>(RunAsync);
-        _writer.Omit = null;
-        var groupingsBefore = _writer.GroupingCalls;
+        var outcome = await RunAsync();
+        var groupings = _writer.GroupingCalls;
         await RunAsync();
 
-        Assert.True(_writer.GroupingCalls > groupingsBefore);
+        Assert.Contains(outcome.Complaints, t => t.Title == "Topic 3");
+        Assert.Equal(groupings, _writer.GroupingCalls);   // the answer was cached as given and repaired again
     }
 
     [Fact]
@@ -401,6 +412,9 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
         /// <summary>Topic left out of the answer (an invalid grouping).</summary>
         public int? Omit { get; set; }
 
+        /// <summary>A topic listed once more, on its own, after its group (the Path of Exile 2 answer, D-050).</summary>
+        public int? Repeat { get; set; }
+
         public int GroupingCalls { get; private set; }
 
         public ThemeGroupingRequest? LastNegativeGrouping { get; private set; }
@@ -434,6 +448,11 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
                 }
 
                 groups.Add(new ThemeGroup([i], topics[i] != Drop, null, null));
+            }
+
+            if (Repeat is { } repeated)
+            {
+                groups.Add(new ThemeGroup([topics.IndexOf(repeated)], true, null, null));
             }
 
             return Task.FromResult(new ThemeGrouping(groups, "fake-model-1"));

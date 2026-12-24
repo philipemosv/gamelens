@@ -241,14 +241,15 @@ public class DeepSeekThemeWriterTests
     }
 
     [Fact]
-    public async Task Group_AnswerLeavingAThemeOut_IsRetried()
+    public async Task Group_AnswerRepeatingAThemeOrLeavingOneOut_IsAcceptedWithoutRetry_ForTheAnalyzerToRepair()
     {
-        var partial = """{"groups":[{"themes":[0],"specific":true}]}""";
-        var (writer, handler) = Create(Ok(Completion(partial)), Ok(Completion(GoodGrouping)));
+        var broken = """{"groups":[{"themes":[0,1],"specific":true,"title":"Punishing combat","summary":"Parries and bosses feel unfair."},{"themes":[1],"specific":true}]}""";
+        var (writer, handler) = Create(Ok(Completion(broken)), Ok(Completion(GoodGrouping)));
 
-        await writer.GroupAsync(Grouping, TestContext.Current.CancellationToken);
+        var grouping = await writer.GroupAsync(Grouping, TestContext.Current.CancellationToken);
 
-        Assert.Equal(2, handler.Bodies.Count);
+        Assert.Single(handler.Bodies);
+        Assert.Equal(2, grouping.Groups.Count);
     }
 
     [Fact]

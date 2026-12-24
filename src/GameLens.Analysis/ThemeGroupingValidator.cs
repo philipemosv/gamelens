@@ -2,9 +2,10 @@ namespace GameLens.Analysis;
 
 /// <summary>
 /// Checks an LLM grouping before it is used. The groups must be a partition of the input themes
-/// (each exactly once, so no theme is silently dropped or invented): anything else is rejected.
-/// The text of a merged group is checked separately by <see cref="Settle"/>, because a bad
-/// wording must not fail a whole paid analysis (D-047).
+/// (each exactly once, so no theme is silently dropped or invented). A grouping that is not is
+/// repaired by <see cref="Repair"/>, not rejected: at temperature 0 a retry repeats the same
+/// answer, and a whole paid analysis failed on one repeated theme (D-050). The text of a merged
+/// group is checked separately by <see cref="Settle"/>, for the same reason (D-047).
 /// </summary>
 public static class ThemeGroupingValidator
 {
@@ -48,6 +49,60 @@ public static class ThemeGroupingValidator
         }
 
         return errors;
+    }
+
+    /// <summary>
+    /// Turns any grouping into a partition, deterministically, and says what it changed (nothing
+    /// for a valid one). Empty groups are dropped; a theme listed more than once stays in the first
+    /// specific group that lists it (a theme the model also called specific is never hidden as
+    /// generic); a theme left out becomes a specific group of its own. An index that does not
+    /// exist means the answer misread the numbering (1-based, say), so none of its groups can be
+    /// trusted: every theme then stands alone, unmerged. The worst a repair does is leave similar
+    /// themes unmerged. A group left with one member is published with that member's own text,
+    /// which passed the rules; a group that still merges two or more keeps its text, which
+    /// <see cref="Settle"/> checks next.
+    /// </summary>
+    public static (ThemeGrouping Grouping, IReadOnlyList<string> Repairs) Repair(ThemeGrouping grouping, ThemeGroupingRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(grouping);
+        ArgumentNullException.ThrowIfNull(request);
+        var errors = Validate(grouping, request);
+        if (errors.Count == 0)
+        {
+            return (grouping, errors);
+        }
+
+        var count = request.Themes.Count;
+        var placed = new bool[count];
+        var groups = new List<ThemeGroup>();
+        var misnumbered = grouping.Groups.Any(g => g.Members.Any(m => m < 0 || m >= count));
+
+        // Specific groups first (a stable sort): order does not matter downstream, which picks by size.
+        foreach (var group in misnumbered ? Enumerable.Empty<ThemeGroup>() : grouping.Groups.OrderByDescending(g => g.Specific))
+        {
+            var members = group.Members.Where(m => !placed[m]).Distinct().ToList();
+            if (members.Count == 0)
+            {
+                continue;
+            }
+
+            foreach (var member in members)
+            {
+                placed[member] = true;
+            }
+
+            groups.Add(group with { Members = members });
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            if (!placed[i])
+            {
+                groups.Add(new ThemeGroup([i], true, null, null));
+            }
+        }
+
+        return (grouping with { Groups = groups }, errors);
     }
 
     /// <summary>

@@ -14,6 +14,77 @@ public class ThemeGroupingValidatorTests
     private static ThemeGroup Single(int i) => new([i], true, null, null);
 
     [Fact]
+    public void Repair_ValidGrouping_ChangesNothing()
+    {
+        var grouping = Of(new([0, 1], true, "Punishing combat", "Parries and bosses feel unfair."), Single(2));
+
+        var (repaired, repairs) = ThemeGroupingValidator.Repair(grouping, Request);
+
+        Assert.Same(grouping, repaired);
+        Assert.Empty(repairs);
+    }
+
+    [Fact]
+    public void Repair_ThemeInTwoGroups_StaysWhereItFirstAppears()
+    {
+        var grouping = Of(new([0, 1], true, "Punishing combat", "Parries and bosses feel unfair."), new([1, 2], true, "Bosses and crashes", "Mixed."));
+
+        var (repaired, repairs) = ThemeGroupingValidator.Repair(grouping, Request);
+
+        Assert.Equal([[0, 1], [2]], repaired.Groups.Select(g => g.Members.ToArray()));
+        Assert.Equal("Punishing combat", repaired.Groups[0].Title);
+        Assert.Contains("theme 1 in 2 places", repairs);
+        Assert.Empty(ThemeGroupingValidator.Validate(repaired, Request));
+    }
+
+    [Fact]
+    public void Repair_MissingTheme_BecomesItsOwnSpecificGroup()
+    {
+        var (repaired, _) = ThemeGroupingValidator.Repair(Of(new ThemeGroup([0, 1], true, "Punishing combat", "Parries and bosses feel unfair.")), Request);
+
+        var added = repaired.Groups[^1];
+        Assert.Equal([2], added.Members);
+        Assert.True(added.Specific);
+        Assert.Null(added.Title);   // a single member is published with its own text
+    }
+
+    [Fact]
+    public void Repair_EmptyGroupsAndRepeatsInOneGroup_AreDropped_AndAGroupKeepsItsVerdict()
+    {
+        var grouping = Of(new ThemeGroup([], true, null, null), new ThemeGroup([0, 0], false, null, null), Single(1), Single(2));
+
+        var (repaired, _) = ThemeGroupingValidator.Repair(grouping, Request);
+
+        Assert.Equal([[1], [2], [0]], repaired.Groups.Select(g => g.Members.ToArray()));
+        Assert.False(repaired.Groups[^1].Specific);
+    }
+
+    [Fact]
+    public void Repair_ThemeInAGenericAndASpecificGroup_StaysSpecific()
+    {
+        var grouping = Of(new ThemeGroup([0], false, null, null), new ThemeGroup([0, 1], true, "Punishing combat", "Parries and bosses feel unfair."), Single(2));
+
+        var (repaired, _) = ThemeGroupingValidator.Repair(grouping, Request);
+
+        Assert.Equal([0, 1], repaired.Groups.Single(g => g.Members.Contains(0)).Members);
+        Assert.All(repaired.Groups, g => Assert.True(g.Specific));
+    }
+
+    [Theory]
+    [InlineData("misnumbered")]
+    [InlineData("empty")]
+    public void Repair_MisnumberedOrEmptyAnswer_LeavesEveryThemeAlone(string answer)
+    {
+        var grouping = answer == "empty" ? Of() : Of(new ThemeGroup([1, 2], true, "Bosses and crashes", "Wrong pair."), Single(3));
+
+        var (repaired, repairs) = ThemeGroupingValidator.Repair(grouping, Request);
+
+        Assert.Equal([[0], [1], [2]], repaired.Groups.Select(g => g.Members.ToArray()));
+        Assert.All(repaired.Groups, g => Assert.True(g.Specific));
+        Assert.NotEmpty(repairs);
+    }
+
+    [Fact]
     public void Validate_EveryThemeOnce_IsValid()
     {
         var grouping = Of(new([0, 1], true, "Punishing combat", "Parries and bosses feel unfair."), Single(2));

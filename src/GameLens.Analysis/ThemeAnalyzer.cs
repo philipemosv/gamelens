@@ -472,18 +472,19 @@ public sealed partial class ThemeAnalyzer(
             grouping = await writer.GroupAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
-        // Checked again here, also for cached answers: the writer is swappable and the cache is a file.
-        var errors = ThemeGroupingValidator.Validate(grouping, request);
-        if (errors.Count > 0)
-        {
-            throw new ThemeAnalysisException($"Theme grouping rejected ({request.Polarity}): {string.Join("; ", errors)}.");
-        }
-
+        // The answer is cached as given; the repair is deterministic, so it is applied again on every read (D-050).
         if (calls > 0)
         {
             await cache.SaveGroupingAsync(key, grouping, cancellationToken).ConfigureAwait(false);
         }
 
+        var (repaired, repairs) = ThemeGroupingValidator.Repair(grouping, request);
+        if (repairs.Count > 0)
+        {
+            LogGroupingRepaired(request.Polarity, string.Join("; ", repairs));
+        }
+
+        grouping = repaired;
         var (settled, replaced) = ThemeGroupingValidator.Settle(grouping, request);
         foreach (var problem in replaced)
         {
@@ -537,6 +538,9 @@ public sealed partial class ThemeAnalyzer(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Polarity} merged {Names} into \"{Title}\" ({Size} reviews)")]
     private partial void LogMerged(Polarity polarity, string names, string title, int size);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Polarity} grouping repaired (each theme kept once, missing ones on their own): {Problems}")]
+    private partial void LogGroupingRepaired(Polarity polarity, string problems);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Polarity} merged text rejected, the largest theme's text is used instead: {Problem}")]
     private partial void LogGroupTextReplaced(Polarity polarity, string problem);
