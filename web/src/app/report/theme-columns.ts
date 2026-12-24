@@ -10,6 +10,9 @@ import { Icon } from '../shared/icon';
  * game ever, most toxic community"), and the theme says what it is about (D-045). Theme text
  * comes from an LLM: rendered with interpolation only, never innerHTML.
  *
+ * Positive on the left, negative on the right (owner's choice). Cards share grid rows across the
+ * two columns (subgrid), so the n-th card of each column has the same height.
+ *
  * Each bar is the share within its own column's reviews, so bars of the two columns are not
  * comparable in number of players (most reviews are usually positive).
  */
@@ -88,16 +91,20 @@ import { Icon } from '../shared/icon';
     .notice app-icon {
       color: var(--accent);
     }
+    /* Rows: header, then up to three cards. Each section and its list span them through subgrid. */
     .columns {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 24px;
-      align-items: start;
+      grid-template-rows: auto repeat(3, auto);
+      column-gap: 24px;
+      row-gap: 12px;
     }
     section {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
+      display: grid;
+      grid-row: span 4;
+      grid-template-rows: subgrid;
+      /* Inherited from .columns when subgrid works; keeps cards apart in browsers without it. */
+      row-gap: 12px;
       min-width: 0;
       --tone: var(--accent);
       --tone-soft: var(--accent-soft);
@@ -129,9 +136,15 @@ import { Icon } from '../shared/icon';
       padding: 0;
       list-style: none;
       display: grid;
-      gap: 12px;
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      row-gap: 12px;
+    }
+    li {
+      display: flex;
     }
     article {
+      flex: 1;
       display: flex;
       flex-direction: column;
       gap: 10px;
@@ -162,6 +175,7 @@ import { Icon } from '../shared/icon';
       color: var(--text-muted);
     }
     .summary {
+      flex: 1;
       font-size: 0.9375rem;
       line-height: 1.55;
     }
@@ -187,7 +201,14 @@ import { Icon } from '../shared/icon';
     @media (max-width: 820px) {
       .columns {
         grid-template-columns: minmax(0, 1fr);
-        gap: 32px;
+        grid-template-rows: none;
+        row-gap: 32px;
+      }
+      section,
+      ol {
+        grid-row: auto;
+        grid-template-rows: none;
+        row-gap: 12px;
       }
     }
   `,
@@ -198,20 +219,20 @@ export class ThemeColumns {
   protected columns = () =>
     [
       {
-        id: 'negative-title',
-        title: 'In negative reviews',
-        lead: "What players talk about most when they don't recommend the game.",
-        polarity: 'negative',
-        icon: 'thumb-down',
-        themes: this.report().complaints,
-      },
-      {
         id: 'positive-title',
         title: 'In positive reviews',
         lead: 'What players talk about most when they recommend the game.',
         polarity: 'positive',
         icon: 'thumb-up',
         themes: this.report().praise,
+      },
+      {
+        id: 'negative-title',
+        title: 'In negative reviews',
+        lead: "What players talk about most when they don't recommend the game.",
+        polarity: 'negative',
+        icon: 'thumb-down',
+        themes: this.report().complaints,
       },
     ] as const;
 

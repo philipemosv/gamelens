@@ -74,14 +74,14 @@ describe('ReportPage', () => {
     expect(page.querySelector('.notice')).toBeNull();
     expect(
       Array.from(page.querySelectorAll('app-theme-columns h2')).map((h) => h.textContent?.trim()),
-    ).toEqual(['In negative reviews', 'In positive reviews']);
+    ).toEqual(['In positive reviews', 'In negative reviews']);
     expect(Array.from(page.querySelectorAll('section h3')).map((h) => h.textContent)).toEqual([
-      'Difficulty spikes',
-      'Camera in tight spaces',
-      'PC performance',
       'Combat and parrying',
       'Level design',
       'Art direction',
+      'Difficulty spikes',
+      'Camera in tight spaces',
+      'PC performance',
     ]);
     expect(page.textContent).toContain('Main topic of about 2 in 5 negative reviews (42%)');
   });
