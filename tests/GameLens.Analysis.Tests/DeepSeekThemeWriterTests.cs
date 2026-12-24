@@ -170,6 +170,18 @@ public class DeepSeekThemeWriterTests
     }
 
     [Fact]
+    public async Task Group_MergedTextBreakingTheRules_IsAcceptedWithoutRetry()
+    {
+        // Settled later by the analyzer (D-047): at temperature 0 a retry repeats the same text.
+        var copied = """{"groups":[{"themes":[0,1],"specific":true,"title":"","summary":"x"}]}""";
+        var (writer, handler) = Create(Ok(Completion(copied)));
+
+        await writer.GroupAsync(Grouping, TestContext.Current.CancellationToken);
+
+        Assert.Single(handler.Bodies);
+    }
+
+    [Fact]
     public async Task Group_TruncatedAnswer_IsRetried()
     {
         var (writer, handler) = Create(Ok(Completion("{\"groups\":[{\"them", finish: "length")), Ok(Completion(GoodGrouping)));
