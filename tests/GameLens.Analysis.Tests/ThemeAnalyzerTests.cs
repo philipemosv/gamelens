@@ -121,6 +121,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     [Fact]
     public async Task Run_GroupedThemes_AreMergedWithTheirReviewsAdded()
     {
+        _options.ThemesPerPolarity = 2;   // 3 specific themes in all: with 3 wanted, the floor (D-053) would undo the merge
         _writer.Merge = [1, 2];   // topics 1 and 2 are the same complaint
 
         var result = await RunAsync();
@@ -133,6 +134,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     [Fact]
     public async Task Run_MergedTextBreakingTheRules_UsesTheLargestThemesText_AndStillMerges()
     {
+        _options.ThemesPerPolarity = 2;   // 3 specific themes in all: with 3 wanted, the floor (D-053) would undo the merge
         _writer.Merge = [1, 2];
         _writer.MergedTitle = "";
 
@@ -147,6 +149,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     [Fact]
     public async Task Run_CachedGroupingWithBadMergedText_IsSettledAgain_WithoutANewCall()
     {
+        _options.ThemesPerPolarity = 2;   // 3 specific themes in all: with 3 wanted, the floor (D-053) would undo the merge
         _writer.Merge = [1, 2];
         _writer.MergedTitle = "";
         await RunAsync();
@@ -172,6 +175,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     [Fact]
     public async Task Run_GroupingThatListsAThemeTwice_IsRepaired_WithoutARetry()
     {
+        _options.ThemesPerPolarity = 2;   // 3 specific themes in all: with 3 wanted, the floor (D-053) would undo the merge
         _writer.Merge = [1, 2];
         _writer.Repeat = 2;
 
@@ -191,6 +195,21 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
 
         Assert.Contains(outcome.Complaints, t => t.Title == "Topic 3");
         Assert.Equal(groupings, _writer.GroupingCalls);   // the answer was cached as given and repaired again
+    }
+
+    [Fact]
+    public async Task Run_GroupingThatMergesEverySpecificTheme_IsSplitBackToThreeCandidates()
+    {
+        // The Sekiro praise case (D-053): every specific theme merged into one group.
+        _writer.Merge = [1, 2, 3];
+
+        var result = await RunAsync();
+        var groupings = _writer.GroupingCalls;
+        var again = await RunAsync();
+
+        Assert.Equal(["Topic 1", "Topic 2", "Topic 3"], result.Complaints.Select(t => t.Title));
+        Assert.Equal(result.Complaints, again.Complaints);   // the cached answer is split again on read
+        Assert.Equal(groupings, _writer.GroupingCalls);
     }
 
     [Fact]
