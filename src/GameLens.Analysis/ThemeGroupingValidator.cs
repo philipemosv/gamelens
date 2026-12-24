@@ -112,7 +112,11 @@ public static class ThemeGroupingValidator
     /// representatives of all its members, so a common phrase can match by chance even though the
     /// model never saw the reviews.
     /// </summary>
-    public static (ThemeGrouping Grouping, IReadOnlyList<string> Replaced) Settle(ThemeGrouping grouping, ThemeGroupingRequest request)
+    /// <param name="showCopiedWords">
+    /// Whether the reasons name the review words a merged text copied: useful in private logs,
+    /// never in public ones (CI logs of a public repository, D-038, D-052).
+    /// </param>
+    public static (ThemeGrouping Grouping, IReadOnlyList<string> Replaced) Settle(ThemeGrouping grouping, ThemeGroupingRequest request, bool showCopiedWords = true)
     {
         var replaced = new List<string>();
         var groups = grouping.Groups.Select(group =>
@@ -123,7 +127,7 @@ public static class ThemeGroupingValidator
             }
 
             var reviews = group.Members.SelectMany(m => request.Themes[m].Representatives).ToList();
-            var errors = ThemeValidator.Validate(new ThemeDraft(group.Title ?? "", group.Summary ?? "", true, grouping.Model), reviews, showCopiedWords: true);
+            var errors = ThemeValidator.Validate(new ThemeDraft(group.Title ?? "", group.Summary ?? "", true, grouping.Model), reviews, showCopiedWords);
             if (errors.Count == 0)
             {
                 return group;

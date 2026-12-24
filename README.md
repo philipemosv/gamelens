@@ -45,6 +45,22 @@ Every paid result is cached under `data/{appId}/analysis/cache/`; a re-run with 
 `Embeddings:Provider` = `Titan` switches back to Titan Text Embeddings V2.
 Design and limits: [DECISIONS.md](docs/DECISIONS.md) D-023 to D-036.
 
+The same evaluation runs in CI (`.github/workflows/ai-eval.yml`) on frozen samples of Sekiro and Dota 2
+whenever a pull request changes the analysis, after the owner approves the run. It fails when kappa drops
+under the calibrated minimum in `eval/thresholds.json` (D-052). The samples are built locally with
+`--make-fixture` and kept in the private data bucket, never in the repository.
+
+One-time setup, by the owner:
+
+1. In GitHub, Settings → Environments, create `eval` with yourself as required reviewer, before the first run. Otherwise GitHub creates it unprotected.
+2. Create a separate DeepSeek key and store it in a real terminal: `gh secret set DEEPSEEK_API_KEY_CI --env eval`.
+3. Add the environment variables `DATA_BUCKET` and `EVAL_ROLE_ARN`, from the `DataBucketName` and `EvalRoleArn` outputs of `GameLensPipeline`, after deploying it.
+4. Build each fixture into the ignored `data/` folder:
+   `dotnet run --project src/GameLens.Analyzer -- --make-fixture --app 814380 --out data/fixtures/814380`
+   (add `--dry-run` first to see the embedding cost).
+5. Copy the printed SHA-256 values into `eval/thresholds.json`.
+6. Upload both files to `s3://<data bucket>/eval/{appId}/`.
+
 Credentials are never in the repo. Configure them yourself, in a real terminal:
 
 - **AWS:** a profile named `gamelens` (`aws configure --profile gamelens`, region `us-east-1`) whose

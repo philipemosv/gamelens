@@ -447,6 +447,15 @@ SQS may deliver a message twice, a failing job is also "given up" on its last re
 The dashboard is defined in the CDK like any resource, so it is reviewed, tested and redeployed with the stack, and a test keeps it under the free tier's 50 metrics. Widgets can read another region: CloudFront and Bedrock publish metrics in us-east-1. Resources of another stack are referenced by fixed names instead of exported ids, because an export locks the exporting resource until every importer is gone.
 
 
+### An AI evaluation as a regression test (stage 7, D-052)
+Unit tests check the code with fake AI answers; they cannot tell whether a new prompt makes the model worse. The evaluation runs the real models on a frozen input and compares the classifier with a stronger judge (Cohen's kappa). The input is frozen (same reviews, same vectors) so that only the change under test moves the number. Like a performance test against a restored database backup: same data every time, a threshold, and a red build when it drops.
+
+### Noise and calibrated thresholds (stage 7, D-052)
+LLM answers vary between identical runs, and 60 reviews per polarity is a small sample: kappa moves by about ±0.1 on its own. A threshold set by guess would either fail at random or miss real drops. So each game runs 3 times unchanged first; the minimum is the lowest value seen minus a margin. A run that measured nothing (service down, cap hit) is "inconclusive" and also red, so a broken run never reads as a pass.
+
+### GitHub environments and OIDC subjects (stage 7, D-052)
+A GitHub environment groups secrets and variables with protection rules, such as a required reviewer. A job that names the environment waits for approval and only then gets its secrets. A workflow edited in a pull request to drop the environment gets no secrets. When the job asks AWS for credentials (OpenID Connect), the token's `sub` claim names the environment: `repo:owner@id/name@id:environment:eval`. The role trusts exactly that string, so only approved runs of this repository get it. Comparison: a SQL Server login that only works from one approved job step, with no password stored anywhere.
+
 ### Interview check (stage 7b, D-049 and D-050)
 I asked for the answers again; explanations recorded. First full run with metrics (Path of Exile 2, 2026-12-24): the visitor waited 238 s, the attempt cost US$ 0.063407 (equal to its 3 ledger rows), 70% of the embeddings came from the cache, and no EMF errors were reported.
 

@@ -111,13 +111,13 @@ public static class JudgeValidator
             errors.Add($"{answer.Topics.Count} topics (max {MaxMissedTopics})");
         }
 
-        foreach (var topic in answer.Topics)
+        foreach (var (topic, index) in answer.Topics.Select((t, i) => (t, i + 1)))
         {
             errors.AddRange(ThemeValidator.Validate(new ThemeDraft(topic.Title, topic.Summary, true, answer.Model), request.Reviews)
                 .Select(e => $"missed topic: {e}"));
             if (topic.Reviews.Count == 0 || topic.Reviews.Any(r => r < 1 || r > request.Reviews.Count) || topic.Reviews.Distinct().Count() != topic.Reviews.Count)
             {
-                errors.Add($"missed topic \"{topic.Title}\": invalid review numbers");
+                errors.Add($"missed topic {index}: invalid review numbers");   // never the title: it may copy a review (D-052)
             }
         }
 

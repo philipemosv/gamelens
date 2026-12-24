@@ -24,6 +24,13 @@ internal static class PipelineSettings
     /// <summary>Every function, by name (the collect and analyze functions are named after their queues).</summary>
     public static readonly string[] FunctionNames = [ApiFunctionName, CollectQueueName, AnalyzeQueueName, ImporterName];
 
+    /// <summary>AI evaluation in CI (D-052): fixtures under this prefix of the data bucket, read by this role.</summary>
+    public const string EvalPrefix = "eval/";
+    public const string EvalRoleName = "gamelens-eval-ci";
+
+    /// <summary>The GitHub environment "eval" of this repository, with immutable owner and repository ids, like the deploy role (D-037).</summary>
+    public const string EvalSubject = "repo:philipemosv@19894872/gamelens@1507639964:environment:eval";
+
     public const int CollectMaxReceiveCount = 5;
 
     /// <summary>3, not the recommended 5: every analysis attempt may pay for uncached calls.</summary>

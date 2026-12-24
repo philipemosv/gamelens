@@ -46,7 +46,8 @@ public sealed class PipelineStack : Stack
             Encryption = BucketEncryption.S3_MANAGED,
             EnforceSSL = true,
             ObjectOwnership = ObjectOwnership.BUCKET_OWNER_ENFORCED,
-            // Review text is only kept as long as an analysis may need it again.
+            // Review text is only kept as long as an analysis may need it again. Exception: eval/,
+            // the frozen samples of the AI evaluation in CI, kept until replaced on purpose (D-052).
             LifecycleRules =
             [
                 new LifecycleRule { Id = "expire-snapshots", Prefix = "snapshots/", Expiration = Duration.Days(90) },
@@ -187,7 +188,31 @@ public sealed class PipelineStack : Stack
         awake.AddAlarmAction(new SnsAction(alerts));
 
         new CfnOutput(this, "CollectQueueUrl", new CfnOutputProps { Value = collect.QueueUrl });
+        // The AI evaluation in CI reads its fixtures and nothing else (D-052). Only runs in the GitHub
+        // environment "eval" of this repository: a workflow edited in a pull request that drops the
+        // environment gets neither this role nor the DeepSeek key, which is an environment secret.
+        var evalRole = new Role(this, "GitHubEval", new RoleProps
+        {
+            RoleName = PipelineSettings.EvalRoleName,
+            Description = "GitHub Actions (eval environment of this repo) reads the AI evaluation fixtures",
+            AssumedBy = new WebIdentityPrincipal(GitHubOidcStack.ProviderArn(this), new Dictionary<string, object>
+            {
+                ["StringEquals"] = new Dictionary<string, object>
+                {
+                    [$"{SiteSettings.GitHubOidcHost}:aud"] = SiteSettings.GitHubAudience,
+                    [$"{SiteSettings.GitHubOidcHost}:sub"] = PipelineSettings.EvalSubject,
+                },
+            }),
+            MaxSessionDuration = Duration.Hours(1),
+        });
+        evalRole.AddToPolicy(new PolicyStatement(new PolicyStatementProps
+        {
+            Actions = ["s3:GetObject"],
+            Resources = [data.ArnForObjects(PipelineSettings.EvalPrefix + "*")],
+        }));
+
         new CfnOutput(this, "DataBucketName", new CfnOutputProps { Value = data.BucketName });
+        new CfnOutput(this, "EvalRoleArn", new CfnOutputProps { Value = evalRole.RoleArn });
     }
 
     private Queue QueueWithDeadLetter(string name, Duration functionTimeout, int maxReceiveCount, ITopic alerts)

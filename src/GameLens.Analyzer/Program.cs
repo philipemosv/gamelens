@@ -17,13 +17,17 @@ using Microsoft.Extensions.Options;
 //   dotnet run --project src/GameLens.Analyzer -- --app 814380 --dry-run    sample + cost estimate, no calls
 //   dotnet run --project src/GameLens.Analyzer -- --app 814380              embeddings (Bedrock) + themes (DeepSeek)
 //   dotnet run --project src/GameLens.Analyzer -- --app 814380 --evaluate [--dry-run]  judge the published themes → docs/eval/{appId}.md
+//   dotnet run --project src/GameLens.Analyzer -- --make-fixture --app 570 --name "Dota 2" --raw dir --out data/fixtures/570 [--cache dir] [--dry-run]   freeze a sample + vectors (D-052)
+//   dotnet run --project src/GameLens.Analyzer -- --eval-ci --app 570 --fixture dir --thresholds eval/thresholds.json --out dir                          CI evaluation (D-052)
 // Options: [--data data] [--eval-out docs/eval]. Needs a full collection (data/{appId}/raw). Writes data/{appId}/analysis/themes.json.
 // Credentials: AWS through the profile "gamelens" of a least-privilege IAM user (D-028);
 // DeepSeek key through dotnet user-secrets. Neither is ever read from a file in the repository.
 
 var dryRun = args.Contains("--dry-run", StringComparer.Ordinal);
 var evaluate = args.Contains("--evaluate", StringComparer.Ordinal);
-var configArgs = args.Where(a => a is not "--dry-run" and not "--evaluate").ToArray();
+var makeFixture = args.Contains("--make-fixture", StringComparer.Ordinal);
+var evalCi = args.Contains("--eval-ci", StringComparer.Ordinal);
+var configArgs = args.Where(a => a is not "--dry-run" and not "--evaluate" and not "--make-fixture" and not "--eval-ci").ToArray();
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
@@ -36,6 +40,12 @@ builder.Configuration.AddCommandLine(configArgs, new Dictionary<string, string>
     ["--app"] = "App",
     ["--data"] = "DataDirectory",
     ["--eval-out"] = "EvalDirectory",
+    ["--name"] = "FixtureName",
+    ["--raw"] = "RawDirectory",
+    ["--cache"] = "CacheDirectory",
+    ["--fixture"] = "FixtureDirectory",
+    ["--thresholds"] = "ThresholdsPath",
+    ["--out"] = "OutDirectory",
 });
 
 builder.Services.AddOptions<AnalyzerOptions>()
@@ -55,6 +65,9 @@ builder.Services.AddOptions<DeepSeekOptions>().Bind(builder.Configuration.GetSec
 builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<AnalyzerOptions>>().Value);
 builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<DeepSeekOptions>>().Value);
 builder.Services.AddSingleton(TimeProvider.System);
+
+// Measures DeepSeek spend from each answer's usage (D-048); the CI evaluation stops at its cap (D-052).
+builder.Services.AddSingleton(new SpendMeter(new SpendPrices()));
 builder.Services.AddHttpClient<IThemeWriter, DeepSeekThemeWriter>((sp, http) =>
 {
     http.BaseAddress = sp.GetRequiredService<DeepSeekOptions>().BaseAddress;
@@ -120,8 +133,66 @@ catch (OptionsValidationException ex)
     return 2;
 }
 
+using var cancellation = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = !cancellation.IsCancellationRequested;
+    cancellation.Cancel();
+};
+
 var appId = builder.Configuration["App"];
 var dataDirectory = builder.Configuration["DataDirectory"] ?? "data";
+
+// The fixture modes come before the catalog checks: Dota 2 is not in games.json, and CI has no collection.
+if (evalCi)
+{
+    if (!uint.TryParse(appId, CultureInfo.InvariantCulture, out var evalApp) || builder.Configuration["FixtureDirectory"] is not { } fixture
+        || builder.Configuration["ThresholdsPath"] is not { } thresholds || builder.Configuration["OutDirectory"] is not { } evalOut)
+    {
+        await Console.Error.WriteLineAsync("--eval-ci needs --app, --fixture, --thresholds and --out.");
+        return 2;
+    }
+
+    try
+    {
+        return await GameLens.Analyzer.EvalCommands.EvaluateFixtureAsync(host.Services, evalApp, fixture, thresholds, evalOut, cancellation.Token);
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+    {
+        await Console.Error.WriteLineAsync("Cancelled.");
+        return 130;
+    }
+}
+
+if (makeFixture)
+{
+    if (!uint.TryParse(appId, CultureInfo.InvariantCulture, out var fixtureApp) || builder.Configuration["OutDirectory"] is not { } fixtureOut)
+    {
+        await Console.Error.WriteLineAsync("--make-fixture needs --app and --out (and --name and --raw for a game outside games.json).");
+        return 2;
+    }
+
+    var known = GameCatalog.Load(Path.Combine(AppContext.BaseDirectory, GameCatalog.FileName)).FirstOrDefault(g => g.AppId.Value == fixtureApp);
+    var fixtureName = builder.Configuration["FixtureName"] ?? known?.Name;
+    var raw = builder.Configuration["RawDirectory"] ?? Path.Combine(dataDirectory, appId!, "raw");
+    var cacheFrom = builder.Configuration["CacheDirectory"] ?? Path.Combine(dataDirectory, appId!, "analysis");
+    if (fixtureName is null || !Directory.Exists(raw))
+    {
+        await Console.Error.WriteLineAsync($"--make-fixture needs --name for a game outside games.json, and reviews in {raw}.");
+        return 2;
+    }
+
+    try
+    {
+        return await GameLens.Analyzer.EvalCommands.MakeFixtureAsync(host.Services, fixtureApp, fixtureName, raw, cacheFrom, fixtureOut, dryRun, cancellation.Token);
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+    {
+        await Console.Error.WriteLineAsync("Cancelled. Embeddings done so far are cached.");
+        return 130;
+    }
+}
+
 var catalog = GameCatalog.Load(Path.Combine(AppContext.BaseDirectory, GameCatalog.FileName));
 var game = catalog.FirstOrDefault(g => g.AppId.Value.ToString(CultureInfo.InvariantCulture) == appId);
 if (game is null)
@@ -137,13 +208,6 @@ if (!Directory.Exists(rawDirectory))
     await Console.Error.WriteLineAsync($"No reviews in {rawDirectory}. Run a full collection first: dotnet run --project src/GameLens.Collector -- --app {game.AppId}");
     return 2;
 }
-
-using var cancellation = new CancellationTokenSource();
-Console.CancelKeyPress += (_, e) =>
-{
-    e.Cancel = !cancellation.IsCancellationRequested;
-    cancellation.Cancel();
-};
 
 ReviewSample sample;
 try

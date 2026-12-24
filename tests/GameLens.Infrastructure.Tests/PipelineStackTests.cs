@@ -220,4 +220,33 @@ public sealed class PipelineStackTests
         Pipeline.Value.ResourceCountIs("AWS::SNS::Subscription", 0);
         Synth("owner@example.com").HasResourceProperties("AWS::SNS::Subscription", Props(("Protocol", "email"), ("Endpoint", "owner@example.com")));
     }
+
+    [Fact]
+    public void EvalRole_TrustsOnlyTheEvalEnvironmentOfThisRepo()
+    {
+        Pipeline.Value.HasResourceProperties("AWS::IAM::Role", Props(
+            ("RoleName", "gamelens-eval-ci"),
+            ("MaxSessionDuration", 3600),
+            ("AssumeRolePolicyDocument", Props(("Statement", new object[]
+            {
+                Match.ObjectLike(Props(
+                    ("Action", "sts:AssumeRoleWithWebIdentity"),
+                    ("Condition", Props(("StringEquals", Props(
+                        ("token.actions.githubusercontent.com:aud", "sts.amazonaws.com"),
+                        ("token.actions.githubusercontent.com:sub", "repo:philipemosv@19894872/gamelens@1507639964:environment:eval"))))))),
+            }), ("Version", "2012-10-17")))));
+    }
+
+    [Fact]
+    public void EvalRole_CanOnlyReadTheFixtures()
+    {
+        var resources = JsonSerializer.SerializeToElement(Pipeline.Value.ToJSON()).GetProperty("Resources");
+        var policy = Assert.Single(resources.EnumerateObject(), r => r.Value.GetProperty("Type").GetString() == "AWS::IAM::Policy"
+            && r.Value.GetProperty("Properties").GetProperty("Roles").GetRawText().Contains("GitHubEval", StringComparison.Ordinal)).Value;
+        var statement = Assert.Single(policy.GetProperty("Properties").GetProperty("PolicyDocument").GetProperty("Statement").EnumerateArray());
+
+        Assert.Equal("s3:GetObject", statement.GetProperty("Action").GetString());
+        Assert.Equal("Allow", statement.GetProperty("Effect").GetString());
+        Assert.Contains("/eval/*", statement.GetProperty("Resource").GetRawText(), StringComparison.Ordinal);
+    }
 }

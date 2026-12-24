@@ -132,6 +132,17 @@ public class ThemeGroupingValidatorTests
     }
 
     [Fact]
+    public void Settle_WithoutCopiedWords_StillReplacesTheText_ButQuotesNoReview()
+    {
+        var grouping = Of(new([1, 0], true, "Punishing combat", "Bosses never stop attacking and there is no opening at all."), Single(2));
+
+        var (settled, replaced) = ThemeGroupingValidator.Settle(grouping, Request, showCopiedWords: false);
+
+        Assert.Equal("Parry timing", settled.Groups[0].Title);
+        Assert.DoesNotContain("bosses never stop", Assert.Single(replaced), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Settle_MergedGroupWithoutText_TakesTheLargestMembersText()
     {
         var (settled, _) = ThemeGroupingValidator.Settle(Of(new([0, 1], true, null, null), Single(2)), Request);
