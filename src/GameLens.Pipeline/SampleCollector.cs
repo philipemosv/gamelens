@@ -38,6 +38,7 @@ public sealed partial class SampleCollector(
             throw new TerminalPipelineException($"{game.Name} has no review months before {now:yyyy-MM-dd}.");
         }
 
+        CheckCap(game, calls + partitions.Count);
         var counts = new MonthCount[partitions.Count];
         await ForEachAsync(Enumerable.Range(0, partitions.Count), async (i, ct) =>
         {
@@ -93,12 +94,7 @@ public sealed partial class SampleCollector(
     private async Task<int> DownloadAsync(
         Game game, IReadOnlyList<SampleSlice> slices, ConcurrentDictionary<string, Review> reviews, int calls, CancellationToken cancellationToken)
     {
-        // Checked before the first request: a bug in the plan must not turn into thousands of calls.
-        if (calls + slices.Count > options.MaxSteamCallsPerRequest)
-        {
-            throw new TerminalPipelineException(
-                $"{game.Name}: {calls + slices.Count} Steam requests planned, over the cap of {options.MaxSteamCallsPerRequest}.");
-        }
+        CheckCap(game, calls + slices.Count);
 
         await ForEachAsync(slices, async (slice, ct) =>
         {
@@ -114,6 +110,15 @@ public sealed partial class SampleCollector(
             }
         }, cancellationToken).ConfigureAwait(false);
         return calls + slices.Count;
+    }
+
+    /// <summary>Checked before each phase: a bug in the plan must not turn into thousands of calls, or a run longer than the function timeout.</summary>
+    private void CheckCap(Game game, int planned)
+    {
+        if (planned > options.MaxSteamCallsPerRequest)
+        {
+            throw new TerminalPipelineException($"{game.Name}: {planned} Steam requests planned, over the cap of {options.MaxSteamCallsPerRequest}.");
+        }
     }
 
     /// <summary>Same rules as the analyzer's sampler (clean, filter, drop copies), so the counts agree.</summary>

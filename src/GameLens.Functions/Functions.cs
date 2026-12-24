@@ -15,16 +15,16 @@ namespace GameLens.Functions;
 /// <summary>Handler: GameLens.Functions::GameLens.Functions.CollectFunction::HandleAsync (queue gamelens-collect).</summary>
 public sealed class CollectFunction
 {
-    private static readonly Lazy<IHost> Host = new(FunctionHost.BuildCollector);
+    private static readonly CachedHost Host = new(() => Task.FromResult(FunctionHost.BuildCollector()));
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Lambda instantiates the handler class; an instance method is the documented shape.")]
-    public Task<SQSBatchResponse> HandleAsync(SQSEvent sqsEvent, ILambdaContext context)
+    public async Task<SQSBatchResponse> HandleAsync(SQSEvent sqsEvent, ILambdaContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var services = Host.Value.Services;
+        var services = (await Host.GetAsync().ConfigureAwait(false)).Services;
         var job = services.GetRequiredService<CollectJob>();
         var runner = services.GetRequiredService<StageRunner>();
-        return SqsBatch.ProcessAsync(sqsEvent, context.RemainingTime, async (message, ct) =>
+        return await SqsBatch.ProcessAsync(sqsEvent, context.RemainingTime, async (message, ct) =>
         {
             var request = Messages.ReadCollect(message.Body);
             using var scope = services.GetRequiredService<ILogger<CollectFunction>>().BeginScope(new Dictionary<string, object>
@@ -33,20 +33,20 @@ public sealed class CollectFunction
                 ["AppId"] = request.AppId,
             });
             await runner.RunAsync("collect", request.RequestId, request.AppId, token => job.HandleAsync(request, token), ct).ConfigureAwait(false);
-        }, services.GetRequiredService<ILogger<CollectFunction>>());
+        }, services.GetRequiredService<ILogger<CollectFunction>>()).ConfigureAwait(false);
     }
 }
 
 /// <summary>Handler: GameLens.Functions::GameLens.Functions.AnalyzeFunction::HandleAsync (queue gamelens-analyze).</summary>
 public sealed class AnalyzeFunction
 {
-    private static readonly Lazy<Task<IHost>> Host = new(FunctionHost.BuildAnalyzerAsync);
+    private static readonly CachedHost Host = new(FunctionHost.BuildAnalyzerAsync);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Lambda instantiates the handler class; an instance method is the documented shape.")]
     public async Task<SQSBatchResponse> HandleAsync(SQSEvent sqsEvent, ILambdaContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var services = (await Host.Value.ConfigureAwait(false)).Services;
+        var services = (await Host.GetAsync().ConfigureAwait(false)).Services;
         var job = services.GetRequiredService<AnalyzeJob>();
         var runner = services.GetRequiredService<StageRunner>();
         return await SqsBatch.ProcessAsync(sqsEvent, context.RemainingTime, async (message, ct) =>

@@ -2,7 +2,7 @@
 
 AI-powered summary of what players praise and complain about in Steam reviews. .NET, Angular and AWS.
 
-> Work in progress. Stage 4 of 7: the report is online at **https://d3bhob97dpzqz6.cloudfront.net**; collection and AI themes still run locally.
+> Work in progress. Stage 5 of 7: reports are online at **https://d3bhob97dpzqz6.cloudfront.net**; any game can be analysed on demand through SQS and Lambda (owner-triggered until the API of stage 6).
 > See [PROJECT.md](PROJECT.md) for the goal, architecture and stages.
 
 ## Build and test
@@ -65,7 +65,7 @@ dotnet run --project src/GameLens.Publisher     # data/ → web/public/data (con
 cd web && nvm use && npm ci && npx ng serve     # http://localhost:4200
 ```
 
-`web/public/data` holds only aggregates and is committed. See [`web/README.md`](web/README.md).
+`web/public/data` holds only aggregates and is committed. It is for local development: CI no longer deploys it, and the live `data/` is written by the pipeline (D-042). A rebuilt site bucket starts without reports until they are uploaded once or requested again. See [`web/README.md`](web/README.md).
 
 ## Infrastructure (AWS CDK, C#)
 
@@ -89,6 +89,34 @@ Teardown steps are in D-037.
 GitHub side (done once, by hand): environment `production` with a deployment branch rule allowing only `main`,
 and its variables `DEPLOY_ROLE_ARN`, `SITE_BUCKET`, `SITE_DISTRIBUTION_ID` and `SITE_URL` (values from the `GameLensSite` stack outputs; none is secret).
 The branch rule matters: the role trusts the environment, not a branch, so without the rule any branch could deploy.
+
+## Pipeline (SQS + Lambda)
+
+Request → queue `gamelens-collect` → Lambda collector (Steam sample, free) → queue `gamelens-analyze` → Lambda analyzer
+(Bedrock + DeepSeek) → report on the site. Each queue has a dead-letter queue with an alarm. See D-040 to D-042.
+
+First time only, the owner stores the DeepSeek key in SSM (in a real terminal; it is read without echo):
+
+```bash
+scripts/set-deepseek-key.sh
+```
+
+Deploy (the functions are published first, then shipped by CDK):
+
+```bash
+dotnet publish src/GameLens.Functions -c Release -r linux-arm64 -o artifacts/functions
+cd src/GameLens.Infrastructure
+npx aws-cdk@2.1152.0 deploy GameLensSite GameLensPipeline   # optional: -c alertEmail=you@example.com
+```
+
+Analyse a game (any Steam app id; `--name` is needed when it is not in `games.json`):
+
+```bash
+export AWS_PROFILE=gamelens-admin AWS_REGION=us-east-2
+dotnet run --project src/GameLens.Request -- --app 504230 --name "Celeste"
+dotnet run --project src/GameLens.Request -- --status <request id>
+aws logs tail /aws/lambda/gamelens-analyze --follow
+```
 
 ## How this project is built
 

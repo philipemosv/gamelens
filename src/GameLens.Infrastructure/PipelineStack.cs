@@ -58,12 +58,12 @@ public sealed class PipelineStack : Stack
         }
 
         // Visibility timeout = 6 × function timeout (AWS guidance): room for retries if the function is throttled.
-        var collect = QueueWithDeadLetter(PipelineSettings.CollectQueueName, Duration.Minutes(5), maxReceiveCount: 5, alerts);
+        var collect = QueueWithDeadLetter(PipelineSettings.CollectQueueName, Duration.Minutes(10), maxReceiveCount: 5, alerts);
         // 3, not the recommended 5: every analysis attempt may pay for uncached calls.
         var analyze = QueueWithDeadLetter(PipelineSettings.AnalyzeQueueName, Duration.Minutes(15), maxReceiveCount: 3, alerts);
 
         var code = Code.FromAsset(props.FunctionsAsset);
-        var collector = NewFunction("Collector", PipelineSettings.CollectQueueName, "CollectFunction", code, memoryMb: 512, Duration.Minutes(5),
+        var collector = NewFunction("Collector", PipelineSettings.CollectQueueName, "CollectFunction", code, memoryMb: 512, Duration.Minutes(10),
             new Dictionary<string, string>
             {
                 ["GAMELENS_DATA_BUCKET"] = data.BucketName,
@@ -109,6 +109,39 @@ public sealed class PipelineStack : Stack
             Resource = "parameter",
             ResourceName = PipelineSettings.DeepSeekKeyParameter.TrimStart('/'),
         }, this));
+
+        // Terminal failures (cost cap, refused key, no reviews) are acknowledged, so they never reach
+        // a dead-letter queue: every Error log line also counts here and raises the same alert.
+        var errors = new Metric(new MetricProps
+        {
+            Namespace = "GameLens",
+            MetricName = "PipelineErrors",
+            Statistic = "Sum",
+            Period = Duration.Minutes(5),
+        });
+        foreach (var function in new[] { collector, analyzer })
+        {
+            new MetricFilter(this, function.Node.Id + "Errors", new MetricFilterProps
+            {
+                LogGroup = function.LogGroup,
+                FilterPattern = FilterPattern.StringValue("$.LogLevel", "=", "Error"),
+                MetricNamespace = errors.Namespace,
+                MetricName = errors.MetricName,
+                MetricValue = "1",
+            });
+        }
+
+        var errorAlarm = new Alarm(this, "PipelineErrorsAlarm", new AlarmProps
+        {
+            AlarmName = "gamelens-pipeline-errors",
+            AlarmDescription = "A pipeline function logged an error (a request was rejected, or a message is invalid). See its log group.",
+            Metric = errors,
+            Threshold = 1,
+            ComparisonOperator = ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+            EvaluationPeriods = 1,
+            TreatMissingData = TreatMissingData.NOT_BREACHING,
+        });
+        errorAlarm.AddAlarmAction(new SnsAction(alerts));
 
         new CfnOutput(this, "CollectQueueUrl", new CfnOutputProps { Value = collect.QueueUrl });
         new CfnOutput(this, "DataBucketName", new CfnOutputProps { Value = data.BucketName });

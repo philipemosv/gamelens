@@ -97,8 +97,7 @@ public sealed partial class AnalyzeJob(
                 finally
                 {
                     // Also on failure and on the deadline: what was paid for is kept for the retry.
-                    using var save = new CancellationTokenSource(SaveTimeout);
-                    await UploadCacheAsync(request.AppId, work, cacheFiles, save.Token).ConfigureAwait(false);
+                    await SaveCacheAsync(request.AppId, work, cacheFiles).ConfigureAwait(false);
                 }
             }
 
@@ -113,6 +112,22 @@ public sealed partial class AnalyzeJob(
         finally
         {
             Directory.Delete(work, recursive: true);
+        }
+    }
+
+    /// <summary>Never throws: a failed upload must not replace the analysis's own outcome (a terminal error would become a retry).</summary>
+    private async Task SaveCacheAsync(uint appId, string work, Dictionary<string, long> downloaded)
+    {
+        try
+        {
+            using var save = new CancellationTokenSource(SaveTimeout);
+            await UploadCacheAsync(appId, work, downloaded, save.Token).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // Any failure here is logged; the paid results are only lost for the cache.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogCacheNotSaved(ex.GetType().Name, ex.Message);
         }
     }
 
@@ -184,6 +199,9 @@ public sealed partial class AnalyzeJob(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Cache: {Files} files ({Bytes} bytes) downloaded")]
     private partial void LogCacheDownloaded(int files, long bytes);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cache not saved ({Type}: {Reason}); the next run pays again for what is missing")]
+    private partial void LogCacheNotSaved(string type, string reason);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Cache: {Files} new or grown files uploaded")]
     private partial void LogCacheUploaded(int files);

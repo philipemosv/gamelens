@@ -52,8 +52,10 @@ public static class Messages
         }
         catch (JsonException ex)
         {
-            // The body is not logged: it may be anything a sender put there.
-            throw new InvalidMessageException($"Message is not valid JSON for {typeof(T).Name}: {ex.Message}");
+            // Only the position: JsonException's own message quotes the offending text, and the
+            // body may be anything a sender put there (it would end up in the logs).
+            throw new InvalidMessageException(
+                $"Message is not valid JSON for {typeof(T).Name} (line {ex.LineNumber}, byte {ex.BytePositionInLine}).");
         }
     }
 

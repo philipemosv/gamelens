@@ -303,3 +303,37 @@ My first answers, then the corrected version.
    Right cause; the mechanism is worth knowing. The account sits in an AWS-managed **organization**, and its **service control policy** caps every identity in the account, admins included; an explicit deny in an SCP always wins over any IAM allow. That SCP allowed only global services in us-east-1 and everything in the home Region, us-east-2. The lesson: before an irreversible fix, read **which policy** denied and test the free alternatives (another Region). We activated advanced features and lost the spend limit for nothing.
 5. **Why does the deploy job not run `npm ci`, and use the test job's build instead?** *(No answer; explanation recorded.)*
    Two reasons. **Security:** the deploy job can request the OIDC token. `npm ci` runs code from hundreds of third-party packages (install scripts, build plugins); a compromised one could ask the runner for that token, assume the role and replace the site. Without npm in that job, there is no third-party code next to the credentials. **Correctness:** rebuilding could produce something different from what was tested; passing the tested build as an artifact guarantees that what goes live is what passed. .NET comparison: deploying the exact package from the build pipeline instead of recompiling on the production server.
+
+## Stage 5: queues and Lambdas (SQS, dead-letter queue, idempotency)
+
+### Why a queue at all
+- A queue decouples **who asks** from **who works**. The asker drops a message and leaves; a worker takes it when it can. Here it solves four real problems: the future API cannot wait minutes; at most N workers hit Steam and the paid APIs at once; a failed request is retried instead of lost; and paid analysis is separate from free collection, so retrying it never collects again.
+- What it did **not** justify: one Lambda per month. A sample needs 200-400 Steam requests, 2-3 minutes in one Lambda; splitting it would only add the "who finished last" problem. Question every box in a diagram.
+
+### SQS compared with RabbitMQ
+- **Visibility timeout** ≈ an unacknowledged message: while a consumer works, the message is hidden; if it is not deleted in time, it reappears for another try. AWS recommends 6 × the function timeout (ours: 30 and 90 minutes).
+- **Dead-letter queue** = the same idea as in RabbitMQ: after `maxReceiveCount` failed receives (5 for collect, 3 for the paid analyze) the message moves to a separate queue for a human. An alarm goes off when it is not empty (it e-mails once a subscription is added at deploy time).
+- **Partial batch response** = ack/nack per message: the Lambda returns only the failed message ids (`batchItemFailures`), so successes in the same batch are not redelivered.
+
+### At least once, so idempotent
+- SQS and Lambda may deliver the same message twice. Every step must give the same result when run twice: like a `MERGE` instead of an `INSERT`, or a RabbitMQ consumer that tolerates redelivery.
+- Ours: the snapshot path is the request id, and its manifest is written **last** (present = complete); the themes file is checked before any paid call; paid results are cached by content hash; publishing overwrites. A duplicate Celeste message took 0.25 s and called nothing.
+
+### Maximum concurrency
+- The SQS event source setting "maximum concurrency" (2 to 1,000) caps how many instances read the queue. Reserved concurrency would instead make Lambda throttle, and throttled messages can be dropped.
+- Rate limiters live inside each process: 2 instances at 5 requests/s are 10 requests/s for Steam. Rule: instances × per-instance rate = global budget.
+
+### Errors that should not be retried
+- Retrying only helps when the failure is random. A game with no reviews, a cost cap or a refused API key fails the same way every time, and an analysis retry could pay again. Those are **acknowledged** and written to a status file, and their error log raises an alarm, since they never reach a dead-letter queue. A malformed message is left to reach the dead-letter queue. The same exception type can be both: DeepSeek refusing the key is permanent, DeepSeek answering 503 is temporary, so the exception carries which one it is.
+
+### Lambda deadlines
+- When a Lambda reaches its timeout the process is killed: `finally` blocks do not run. Work is cancelled 30 s earlier, so the paid cache is saved and the retry does not pay again (there is a test for exactly this).
+
+### Optimistic concurrency on S3
+- Two analyses can finish together and both rewrite `games.json`. S3 conditional writes work like a SQL `rowversion` check: read the file and its **ETag**, write with `If-Match: <etag>`; if someone wrote first, S3 answers 412, so read again, merge, retry. No lock and no database needed.
+
+### Sampling from counts
+- Steam gives each month's count in one cheap request. The sample is split across months in proportion to those counts (stratified sampling), which on average equals a uniform sample of the window, with a bounded number of requests even for games with 100,000+ reviews a year. Within a month, one page per time slice, because Steam returns newest first.
+
+### Secrets in Lambda
+- The DeepSeek key is an SSM Parameter Store **SecureString**: encrypted with KMS, free in the standard tier, read once per container through the function's role. Secrets Manager would cost US$ 0.40 per month and adds rotation we do not need. Nothing secret is in code, templates or environment variables.

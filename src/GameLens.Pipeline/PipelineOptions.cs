@@ -13,8 +13,12 @@ public sealed class PipelineOptions
     /// <summary>Downloads this much more than needed, for duplicates and rounding.</summary>
     public double OverCollect { get; set; } = 1.1;
 
-    /// <summary>Hard cap on Steam requests for one game (series + sample + top-up). Expected: 200 to 400.</summary>
-    public int MaxSteamCallsPerRequest { get; set; } = 1000;
+    /// <summary>
+    /// Hard cap on Steam requests for one game (series + sample + top-up), checked before each
+    /// phase. Expected: 200 to 400. Must fit the collector's timeout at the configured rate with
+    /// room for retries (600 at 2.5/s = 4 minutes of a 10-minute function).
+    /// </summary>
+    public int MaxSteamCallsPerRequest { get; set; } = 600;
 
     /// <summary>Steam requests in flight per function instance; the rate limit is set in Steam:RequestsPerSecond.</summary>
     public int SteamParallelism { get; set; } = 2;

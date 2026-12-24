@@ -7,6 +7,8 @@
   <ItemGroup>
     <PackageReference Include="AWSSDK.CloudFormation" />
     <PackageReference Include="AWSSDK.S3" />
+    <!-- Lets the SDK use credentials from `aws login` (the owner's short-lived console session). -->
+    <PackageReference Include="AWSSDK.Signin" />
     <PackageReference Include="AWSSDK.SQS" />
   </ItemGroup>
 

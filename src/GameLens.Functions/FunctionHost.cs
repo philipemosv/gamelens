@@ -60,8 +60,9 @@ internal static class FunctionHost
         // Read once per container from SSM Parameter Store (SecureString, decrypted with the
         // AWS-managed key). The value is never logged or written anywhere.
         using (var ssm = new AmazonSimpleSystemsManagementClient())
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
         {
-            var parameter = await ssm.GetParameterAsync(new GetParameterRequest { Name = Required(DeepSeekKeyVariable), WithDecryption = true })
+            var parameter = await ssm.GetParameterAsync(new GetParameterRequest { Name = Required(DeepSeekKeyVariable), WithDecryption = true }, timeout.Token)
                 .ConfigureAwait(false);
             builder.Configuration["DeepSeek:ApiKey"] = parameter.Parameter.Value;
         }
@@ -101,8 +102,11 @@ internal static class FunctionHost
         return builder.Build();
     }
 
-    /// <summary>Terminal for the functions: the library's own cases plus DeepSeek refusing the key or the account.</summary>
-    public static bool IsTerminal(Exception ex) => StageRunner.IsKnownTerminal(ex) || ex is ThemeWriterException;
+    /// <summary>
+    /// Terminal for the functions: the library's own cases, plus DeepSeek refusing the key or the
+    /// account, or never giving a valid answer. DeepSeek being down (network, 429, 5xx) is retried.
+    /// </summary>
+    public static bool IsTerminal(Exception ex) => StageRunner.IsKnownTerminal(ex) || ex is ThemeWriterException { Transient: false };
 
     private const string DataStore = "data";
     private const string SiteStore = "site";

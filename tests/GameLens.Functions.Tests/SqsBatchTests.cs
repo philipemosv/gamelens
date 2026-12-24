@@ -45,6 +45,7 @@ public sealed class SqsBatchTests
     public void IsTerminal_DeepSeekRefusal_IsNotRetried()
     {
         Assert.True(FunctionHost.IsTerminal(new ThemeWriterException("DeepSeek returned 402")));
+        Assert.False(FunctionHost.IsTerminal(new ThemeWriterException("DeepSeek returned 503 three times", transient: true)));
         Assert.True(FunctionHost.IsTerminal(new TerminalPipelineException("no reviews")));
         Assert.False(FunctionHost.IsTerminal(new HttpRequestException("503")));
         Assert.False(FunctionHost.IsTerminal(new OperationCanceledException()));

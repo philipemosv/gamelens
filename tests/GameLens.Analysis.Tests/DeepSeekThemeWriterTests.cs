@@ -89,6 +89,17 @@ public class DeepSeekThemeWriterTests
     }
 
     [Fact]
+    public async Task Describe_ServerDownForEveryAttempt_FailsAsTransient()
+    {
+        var (writer, _) = Create(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable), new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+        var ex = await Assert.ThrowsAsync<ThemeWriterException>(() => writer.DescribeAsync(Request, TestContext.Current.CancellationToken));
+
+        Assert.True(ex.Transient);
+    }
+
+    [Fact]
     public async Task Describe_InsufficientBalance_FailsWithoutRetry()
     {
         var (writer, handler) = Create(new HttpResponseMessage(HttpStatusCode.PaymentRequired), Ok(Completion(Good)));
@@ -96,6 +107,7 @@ public class DeepSeekThemeWriterTests
         var ex = await Assert.ThrowsAsync<ThemeWriterException>(() => writer.DescribeAsync(Request, TestContext.Current.CancellationToken));
 
         Assert.Contains("insufficient balance", ex.Message, StringComparison.Ordinal);
+        Assert.False(ex.Transient);
         Assert.Single(handler.Bodies);
     }
 
@@ -105,8 +117,9 @@ public class DeepSeekThemeWriterTests
         var quoting = """{"title":"Camera","summary":"The camera gets stuck behind walls in small rooms during boss fights.","specific":true}""";
         var (writer, handler) = Create(Ok(Completion(quoting)), Ok(Completion(quoting)), Ok(Completion(quoting)));
 
-        await Assert.ThrowsAsync<ThemeWriterException>(() => writer.DescribeAsync(Request, TestContext.Current.CancellationToken));
+        var ex = await Assert.ThrowsAsync<ThemeWriterException>(() => writer.DescribeAsync(Request, TestContext.Current.CancellationToken));
 
+        Assert.False(ex.Transient);
         Assert.Equal(3, handler.Bodies.Count);
     }
 

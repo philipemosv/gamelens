@@ -43,7 +43,14 @@ public sealed class DeepSeekOptions
     public TimeSpan RetryBaseDelay { get; set; } = TimeSpan.FromSeconds(2);
 }
 
-public sealed class ThemeWriterException(string message) : Exception(message);
+/// <param name="Transient">
+/// True when the service itself failed (network, timeout, 429, 5xx) and a later retry may work.
+/// False for a refusal (bad key, no balance) or answers that never validated: retrying would fail or pay again.
+/// </param>
+public sealed class ThemeWriterException(string message, bool transient = false) : Exception(message)
+{
+    public bool Transient { get; } = transient;
+}
 
 /// <summary>
 /// Names clusters and groups the names with the DeepSeek chat completions API (OpenAI-compatible). JSON output mode

@@ -27,6 +27,14 @@ public sealed class MessagesTests
     }
 
     [Fact]
+    public void ReadCollect_InvalidJson_ReasonDoesNotQuoteTheBody()
+    {
+        var ex = Assert.Throws<InvalidMessageException>(() => Messages.ReadCollect("secret-looking text"));
+
+        Assert.DoesNotContain("secret", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ReadAnalyze_ValidMessage_RoundTrips()
     {
         var request = new AnalyzeRequest(Messages.Schema, "6f9619ff-8b86-4011-b42d-00cf4fc964ff", 42);

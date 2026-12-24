@@ -37,7 +37,7 @@ public sealed class PipelineStackTests
             .Select(r => r.Value).Where(r => r.GetProperty("Type").GetString() == type);
 
     [Theory]
-    [InlineData("gamelens-collect", 1800, 5)]
+    [InlineData("gamelens-collect", 3600, 5)]
     [InlineData("gamelens-analyze", 5400, 3)]
     public void Queue_HasSixTimesTheFunctionTimeout_AndADeadLetterQueue(string name, int visibility, int maxReceiveCount)
     {
@@ -65,7 +65,7 @@ public sealed class PipelineStackTests
     }
 
     [Theory]
-    [InlineData("gamelens-collect", 300, 512)]
+    [InlineData("gamelens-collect", 600, 512)]
     [InlineData("gamelens-analyze", 900, 1024)]
     public void Function_RunsDotnet10OnArm_WithLogsKeptTwoWeeks(string name, int timeout, int memory)
     {
@@ -115,42 +115,63 @@ public sealed class PipelineStackTests
         };
     }
 
+    private const string Site = "Site:ExportsOutputFnGetAttSiteBucket397A1860ArnB404F589";
+
     [Fact]
     public void Collector_CanOnlyWriteSnapshotsAndQueueTheAnalysis()
     {
-        var grants = Grants("Collector");
-
         Assert.Equal(
         [
-            "s3:GetObject on DataBucket" + Suffix(grants, "s3:GetObject"),
-        ], grants.Where(g => g.StartsWith("s3:GetObject", StringComparison.Ordinal)));
-        Assert.Contains(grants, g => g.StartsWith("sqs:SendMessage on GamelensAnalyze", StringComparison.Ordinal) && !g.Contains("DeadLetter", StringComparison.Ordinal));
-        Assert.DoesNotContain(grants, g => g.StartsWith("bedrock:", StringComparison.Ordinal) || g.StartsWith("ssm:", StringComparison.Ordinal));
-        Assert.DoesNotContain(grants, g => g.Contains("SiteBucket", StringComparison.Ordinal));
-        Assert.Equal(
-            ["s3:GetObject", "s3:ListBucket", "s3:PutObject", "sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes",
-             "sqs:GetQueueUrl", "sqs:ReceiveMessage", "sqs:SendMessage"],
-            grants.Select(g => g.Split(' ')[0]).Distinct().Order(StringComparer.Ordinal));
+            "s3:GetObject on DataBucketE3889A50/snapshots/*",
+            "s3:ListBucket on DataBucketE3889A50",
+            "s3:PutObject on DataBucketE3889A50/snapshots/*",
+            "s3:PutObject on DataBucketE3889A50/status/*",
+            "sqs:ChangeMessageVisibility on GamelensCollect4AAAFA0A",
+            "sqs:DeleteMessage on GamelensCollect4AAAFA0A",
+            "sqs:GetQueueAttributes on GamelensAnalyze2309865D",
+            "sqs:GetQueueAttributes on GamelensCollect4AAAFA0A",
+            "sqs:GetQueueUrl on GamelensAnalyze2309865D",
+            "sqs:GetQueueUrl on GamelensCollect4AAAFA0A",
+            "sqs:ReceiveMessage on GamelensCollect4AAAFA0A",
+            "sqs:SendMessage on GamelensAnalyze2309865D",
+        ], Grants("Collector"));
     }
-
-    private static string Suffix(List<string> grants, string action) =>
-        grants.Single(g => g.StartsWith(action + " on DataBucket", StringComparison.Ordinal))[(action + " on DataBucket").Length..];
 
     [Fact]
     public void Analyzer_CanCallOnlyCohere_ReadOnlyItsKey_AndWriteOnlyReportsOnTheSite()
     {
-        var grants = Grants("Analyzer");
+        Assert.Equal(
+        [
+            "bedrock:InvokeModel on arn:aws:bedrock:us-east-1::foundation-model/cohere.embed-v4:0",
+            "s3:GetObject on DataBucketE3889A50/analysis/*",
+            "s3:GetObject on DataBucketE3889A50/cache/*",
+            "s3:GetObject on DataBucketE3889A50/snapshots/*",
+            $"s3:GetObject on {Site}/data/games.json",
+            $"s3:GetObject on {Site}/data/reports/*",
+            "s3:ListBucket on DataBucketE3889A50",
+            $"s3:ListBucket on {Site}",
+            "s3:PutObject on DataBucketE3889A50/analysis/*",
+            "s3:PutObject on DataBucketE3889A50/cache/*",
+            "s3:PutObject on DataBucketE3889A50/status/*",
+            $"s3:PutObject on {Site}/data/games.json",
+            $"s3:PutObject on {Site}/data/reports/*",
+            "sqs:ChangeMessageVisibility on GamelensAnalyze2309865D",
+            "sqs:DeleteMessage on GamelensAnalyze2309865D",
+            "sqs:GetQueueAttributes on GamelensAnalyze2309865D",
+            "sqs:GetQueueUrl on GamelensAnalyze2309865D",
+            "sqs:ReceiveMessage on GamelensAnalyze2309865D",
+            "ssm:GetParameter on arn:AWS::Partition:ssm:us-east-2:111122223333:parameter/gamelens/deepseek-api-key",
+        ], Grants("Analyzer"));
+    }
 
-        Assert.Equal(["bedrock:InvokeModel on arn:aws:bedrock:us-east-1::foundation-model/cohere.embed-v4:0"],
-            grants.Where(g => g.StartsWith("bedrock:", StringComparison.Ordinal)));
-        Assert.True(grants.Count(g => g.StartsWith("ssm:GetParameter on ", StringComparison.Ordinal) && g.EndsWith("parameter/gamelens/deepseek-api-key", StringComparison.Ordinal)) == 1,
-            string.Join("\n", grants));
-        Assert.DoesNotContain(grants, g => g.StartsWith("kms:", StringComparison.Ordinal) || g.StartsWith("sqs:SendMessage", StringComparison.Ordinal));
-        var site = grants.Where(g => g.Contains("SiteBucket", StringComparison.Ordinal) && g.StartsWith("s3:PutObject", StringComparison.Ordinal)).ToList();
-        Assert.Equal(2, site.Count);
-        Assert.Contains(site, g => g.EndsWith("/data/reports/*", StringComparison.Ordinal));
-        Assert.Contains(site, g => g.EndsWith("/data/games.json", StringComparison.Ordinal));
-        Assert.DoesNotContain(grants, g => g.Contains("s3:DeleteObject", StringComparison.Ordinal));
+    [Fact]
+    public void ErrorLogs_FromBothFunctions_RaiseAnAlarm()
+    {
+        var filters = Resources("AWS::Logs::MetricFilter").Select(f => f.GetProperty("Properties")).ToList();
+
+        Assert.Equal(2, filters.Count);
+        Assert.All(filters, f => Assert.Equal("{ $.LogLevel = \"Error\" }", f.GetProperty("FilterPattern").GetString()));
+        Pipeline.Value.HasResourceProperties("AWS::CloudWatch::Alarm", Props(("AlarmName", "gamelens-pipeline-errors"), ("MetricName", "PipelineErrors")));
     }
 
     [Fact]
