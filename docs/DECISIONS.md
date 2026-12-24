@@ -560,3 +560,16 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
   - a minimum of 5 (`CandidatesPerPolarity`): would override the grouping in most games;
   - splitting by embedding centroids: separates by meaning, but candidates carry no centroid today;
   - lowering the gate to 1 theme: hides the problem.
+
+### D-054: Kappa minimums of the CI evaluation, from 3 calibration runs
+- **Runs (2026-12-24, code of D-053, cold, same fixtures):** run 1 on the D-053 pull request, runs 2 and 3 dispatched on main. US$ 0.08 to 0.10 per game per run.
+
+  | Game | Negative kappa | Positive kappa | Minimum (negative / positive) |
+  |---|---|---|---|
+  | Sekiro | 0.70, 0.73, 0.57 | 0.62, 0.62, 0.74 | 0.45 / 0.50 |
+  | Dota 2 | 0.85, 0.88, 0.85 | 0.81, 0.93, 0.80 | 0.75 / 0.70, then 0.60 (below) |
+
+- **Rule:** the lowest kappa seen minus 0.10, rounded down to 0.05. The margin of 0.10 is the noise D-052 expected from about 60 reviews per polarity. Sekiro's negative kappa moved by 0.16 between identical runs, more than that, so a single red run near the minimum is a reason to run it again before reading it as a regression.
+- **A fourth run on the same code (the evaluation of this pull request, the first one gated)** gave Sekiro 0.67 / 0.64 and Dota 2 0.83 / 0.71: Dota 2's positive kappa passed its 0.70 minimum by 0.01, below all 3 calibration runs. Same code, so it is noise: the positive range of Dota 2 is 0.71 to 0.93, wider than 3 runs showed. The same rule applied to 4 runs sets that minimum to 0.60 (owner); the other three are unchanged. Three runs can understate the noise; each later run on unchanged code is added to `calibration`.
+- **What a red run means now:** a drop to these levels is beyond what identical runs produced, so it points at the change under review. It still measures consistency, not validity (D-052).
+- **Recalibrate** when a fixture is rebuilt, the models change, or a change is meant to move the numbers (a new prompt): three runs on the new code, then a pull request with new minimums.
