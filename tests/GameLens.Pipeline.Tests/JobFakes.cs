@@ -19,10 +19,13 @@ internal sealed class FakeJobStore : IJobStore
 
     public int Requests { get; private set; }
 
+    public RequestLimits? LastLimits { get; private set; }
+
     public Task<AnalysisRequestResult> RequestAnalysisAsync(
         uint appId, string requestId, Requester requester, string? fallbackName, RequestLimits limits, CancellationToken cancellationToken)
     {
         Requests++;
+        LastLimits = limits;
         if (Failure is not null)
         {
             throw Failure;
@@ -114,4 +117,34 @@ internal sealed class InMemoryEmbeddingStore : IEmbeddingStore
 
         return Task.CompletedTask;
     }
+}
+
+internal sealed class FakeSpendLedger : ISpendLedger
+{
+    public List<(string Id, string RequestId, SpendEntry Entry)> Entries { get; } = [];
+
+    public List<string> FailedIds { get; } = [];
+
+    public SpendTotals Totals { get; set; } = new(0, 0, OwnerJob: false);
+
+    public bool FailNext { get; set; }
+
+    public Task RecordAsync(string entryId, string requestId, SpendEntry entry, CancellationToken cancellationToken)
+    {
+        if (FailNext)
+        {
+            FailNext = false;
+            FailedIds.Add(entryId);
+            throw new InvalidOperationException("database down");
+        }
+
+        if (Entries.All(e => e.Id != entryId))
+        {
+            Entries.Add((entryId, requestId, entry));
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<SpendTotals> TotalsAsync(string requestId, CancellationToken cancellationToken) => Task.FromResult(Totals);
 }

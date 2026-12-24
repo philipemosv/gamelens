@@ -15,6 +15,7 @@ namespace GameLens.Pipeline;
 /// </summary>
 /// <param name="workRoot">Local scratch space (Lambda: /tmp). Cleared per request.</param>
 /// <param name="embeddingStore">Shared embeddings (pgvector). Without it they stay in cache/{appId}/embeddings.jsonl.</param>
+/// <param name="spend">Records what the run spends and refuses a paid run over the spend caps (D-048). Without it nothing is recorded or capped.</param>
 public sealed partial class AnalyzeJob(
     IObjectStore data,
     ThemeAnalyzer analyzer,
@@ -24,10 +25,15 @@ public sealed partial class AnalyzeJob(
     int writerAttempts,
     string workRoot,
     ILogger<AnalyzeJob> logger,
-    IEmbeddingStore? embeddingStore = null)
+    IEmbeddingStore? embeddingStore = null,
+    SpendRecorder? spend = null)
 {
-    /// <summary>Time left to save paid results after the deadline token fires (the Lambda keeps 30 s spare).</summary>
-    private static readonly TimeSpan SaveTimeout = TimeSpan.FromSeconds(25);
+    /// <summary>
+    /// Time left to save paid results after the deadline token fires. Part of the Lambda's 75 s
+    /// margin: final embedding flush (15 s) + spend flush (5 s) + this (20 s) + closing the job on
+    /// the last receive (20 s).
+    /// </summary>
+    private static readonly TimeSpan SaveTimeout = TimeSpan.FromSeconds(20);
 
     public async Task HandleAsync(AnalyzeRequest request, CancellationToken cancellationToken)
     {
@@ -78,6 +84,12 @@ public sealed partial class AnalyzeJob(
         }
 
         Directory.CreateDirectory(work);
+        if (spend is not null)
+        {
+            // Left over by a run of this container that was cut short.
+            await spend.FlushAsync(request.RequestId, final: false, cancellationToken).ConfigureAwait(false);
+        }
+
         try
         {
             var cacheFiles = await DownloadCacheAsync(request.AppId, work, cancellationToken).ConfigureAwait(false);
@@ -93,12 +105,26 @@ public sealed partial class AnalyzeJob(
                         $"{game.Name}: worst-case estimate US$ {plan.EstimatedUsd} is over the cap of US$ {options.MaxUsdPerRun} per run.");
                 }
 
+                // Checked again here (also at request time): jobs queued before the cap was reached
+                // would otherwise all run. Themes already computed never get here (publish only).
+                if (spend is not null && await spend.RefusalAsync(request.RequestId, cancellationToken).ConfigureAwait(false) is { } refusal)
+                {
+                    throw new TerminalPipelineException($"{game.Name}: {refusal}");
+                }
+
                 try
                 {
-                    outcome = await analyzer.RunAsync(game.Name, plan, cache, cancellationToken).ConfigureAwait(false);
+                    outcome = await analyzer.RunAsync(game.Name, plan, cache,
+                        spend is null ? null : ct => spend.FlushAsync(request.RequestId, final: false, ct), cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
+                    if (spend is not null)
+                    {
+                        // Before the cache: the bounded flush must fit the deadline margin, and spend is the number that matters.
+                        await spend.FlushAsync(request.RequestId, final: true, CancellationToken.None).ConfigureAwait(false);
+                    }
+
                     // Also on failure and on the deadline: what was paid for is kept for the retry.
                     await SaveCacheAsync(request.AppId, work, cacheFiles).ConfigureAwait(false);
                 }

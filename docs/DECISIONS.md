@@ -413,3 +413,34 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **Rejected:** sending the error back to the model or raising the temperature on retry (more calls, no guarantee); dropping the group (would hide a real topic).
 - **Remaining risk (follow-up):** a structural error (a theme left out) is still retried unchanged at temperature 0, and would fail the analysis the same way. Not seen live yet; the fallback would be to add missing themes as single groups.
 - **Same class of bug as D-044:** a deterministic model call retried unchanged. Retries help only for transient failures; a rejected answer at temperature 0 needs a fallback, not a retry.
+
+## 2026-12-24 · Stage 7
+
+### D-048: Real spend is recorded per analysis, and capped per day and month in US$
+- **Why:** the caps of D-043 count analyses, and D-039 only alerts. Nothing recorded what an analysis really cost, so a price change, a growing prompt or a retry storm would go unnoticed until the bill.
+- **What is measured:**
+  - DeepSeek: the documented `usage` object of every attempt, including answers rejected by validation and retried. Cache hits, cache misses and output are kept apart.
+  - A call that may have been billed but returned no `usage` (timeout, network error, 5xx, a body that did not parse, or a request cut by the Lambda deadline) is charged as the whole input uncached plus `max_tokens`. A 429 is charged nothing.
+  - Cohere Embed v4: the response has no token count (the InvokeModel reference documents no such header), so successful calls are charged by estimated tokens (about 4 characters each, the run estimate's rule) through `MeteredEmbeddingClient`. Cached texts never reach a client.
+- **Prices:** DeepSeek at its peak rates at all times (US$ 0.006 cache hit, 0.30 cache miss, 1.20 output per 1M tokens, https://api-docs.deepseek.com/quick_start/pricing), so the cap never underestimates; off-peak is half. Cohere at 0.12 (D-033, not re-verified). Raw tokens are stored, so the real cost can be recomputed. Settings in `Spend`.
+- **Ledger:** table `spend` (migration 0002), one row per recorded part of a run, in bigint micro-dollars.
+  - Why bigint: the Data API returns `numeric` as text, and integers already came back as doubles once (stage 6).
+  - Idempotency: `entry_id` is chosen before writing, so a retried write never counts twice, while a paid call that really happened again (SQS redelivery) is a new row.
+  - An entry whose write failed stays pending with the same id and its own request id for the next flush, so it is never recorded under another analysis.
+  - Totals are sums over the day or month. Comparison: an append-only ledger with an idempotency key, not a balance column updated in place.
+- **When spend is written:** after the embeddings, after each polarity, and once at the end, before the cache is saved. A whole flush is bounded to 5 s and never throws. A failure during the run is a warning (the final flush retries it); a failure on the final flush is an error with everything still pending, which fires the pipeline alarm. A killed Lambda loses at most one phase.
+- **Deadline margin:** 30 → 75 s. After the deadline: final embedding flush 15 + spend flush 5 + cache save 20 (was 25) + closing the job on the last receive 20 = 60 s, plus 15 to spare.
+- **Caps:** US$ 2 a day and US$ 15 a month (below the US$ 20 budget of D-039), on what was already spent, owner runs included. Checked in two places:
+  1. `request_analysis`, after the "existing" branch, so a visitor opening a game already being analysed still sees its progress. The API answers like the count caps (`daily-limit`, `monthly-limit`), so the site is unchanged, and logs the spend outcomes apart.
+  2. The analyze stage, before the first paid call, for jobs queued before the cap was reached. Over the cap the job fails ("Daily spend cap reached"), the page offers "Try again", and that gets the limit until it resets. The rejection is logged as an error, so the pipeline alarm also says the cap was hit.
+  - The owner is counted but never refused, as with the count caps. Overshoot is bounded by the runs already started: 2 concurrent × the per-run cap (US$ 1).
+  - The architect's "skip the check for a fully cached run" was dropped: the plan's estimate always counts naming and classifier calls, so it is never 0. A run whose themes are already computed only publishes and never reaches the check.
+- **In practice** the count cap binds first: at about US$ 0.05 to 0.10 per analysis (D-040), 10 a day cost about US$ 1. The spend cap guards against anomalies.
+- **Deploy without downtime:** version 2 of `request_analysis` (9 arguments) is a new function next to version 1 (7 arguments). The argument counts differ, so calls are never ambiguous. Order: apply the migration, deploy, then drop version 1 in a later migration.
+- **Known limits:** embedding tokens are estimates; the cost of a timed-out call is a worst case; an entry still pending when a container is recycled is lost (logged as an error with its amount). Reconcile with the bill in stage 7b.
+- **Fixes from the pre-PR review (`reviewer`):** a DeepSeek request cut by the deadline was not charged; a pending entry was retried under the current request's id; the margin forgot the 15 s embedding flush and bounded each entry instead of the whole flush; prices are now validated above 0 (a zero price would turn the cap off).
+- **Rejected:**
+  - columns on `jobs` and `usage_counters` (needs its own idempotency key and a two-row update);
+  - one write per paid call (about 60 a run; makes the paid clients depend on the database);
+  - checking only at request time (a burst of 10 requests would all pass before any spend is recorded, found by the `architect`);
+  - real peak and off-peak prices (more rules; tokens are kept, so it can come later).

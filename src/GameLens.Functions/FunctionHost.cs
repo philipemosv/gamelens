@@ -82,6 +82,16 @@ internal static class FunctionHost
             .Validate(o => !string.IsNullOrWhiteSpace(o.ApiKey), "The DeepSeek key parameter is empty.")
             .ValidateOnStart();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<DeepSeekOptions>>().Value);
+
+        // What the run spends (D-048): one meter per container, fed by every paid client.
+        services.AddOptions<SpendPrices>().Bind(builder.Configuration.GetSection(SpendPrices.SectionName))
+            .Validate(o => o.ChatCacheHitPerMillion > 0 && o.ChatCacheMissPerMillion > 0 && o.ChatOutputPerMillion > 0 && o.EmbeddingPerMillion > 0,
+                "Spend prices must be > 0: a zero price would turn the cap off for that cost.")
+            .ValidateOnStart();
+        services.AddSingleton(sp => new SpendMeter(sp.GetRequiredService<IOptions<SpendPrices>>().Value));
+        services.AddSingleton<ISpendLedger>(sp => new PostgresSpendLedger(sp.GetRequiredService<IDataApi>()));
+        services.AddSingleton(sp => new SpendRecorder(sp.GetRequiredService<SpendMeter>(), sp.GetRequiredService<ISpendLedger>(),
+            sp.GetRequiredService<SpendCaps>(), sp.GetRequiredService<ILogger<SpendRecorder>>()));
         services.AddHttpClient<IThemeWriter, DeepSeekThemeWriter>((sp, http) =>
         {
             http.BaseAddress = sp.GetRequiredService<DeepSeekOptions>().BaseAddress;
@@ -95,13 +105,13 @@ internal static class FunctionHost
 
         // Bedrock stays in us-east-1 (Cohere Embed v4 is enabled there); the function runs in us-east-2.
         var bedrockRegion = builder.Configuration["Aws:BedrockRegion"] ?? "us-east-1";
-        services.AddSingleton<IEmbeddingClient>(_ => new CohereEmbeddingClient(new Lazy<IAmazonBedrockRuntime>(() =>
+        services.AddSingleton<IEmbeddingClient>(sp => new MeteredEmbeddingClient(new CohereEmbeddingClient(new Lazy<IAmazonBedrockRuntime>(() =>
             new AmazonBedrockRuntimeClient(new AmazonBedrockRuntimeConfig
             {
                 RegionEndpoint = RegionEndpoint.GetBySystemName(bedrockRegion),
                 RetryMode = Amazon.Runtime.RequestRetryMode.Adaptive,
                 MaxErrorRetry = 8,
-            }))));
+            }))), sp.GetRequiredService<SpendMeter>()));
         services.AddSingleton<ThemeAnalyzer>();
         services.AddSingleton<IEmbeddingStore>(sp => new PostgresEmbeddingStore(sp.GetRequiredService<IDataApi>()));
         services.AddSingleton(sp => new ReportPublisher(sp.GetRequiredKeyedService<IObjectStore>(SiteStore), sp.GetRequiredService<PipelineOptions>(),
@@ -109,7 +119,7 @@ internal static class FunctionHost
         services.AddSingleton(sp => new AnalyzeJob(sp.GetRequiredKeyedService<IObjectStore>(DataStore), sp.GetRequiredService<ThemeAnalyzer>(),
             sp.GetRequiredService<ReportPublisher>(), sp.GetRequiredService<AnalyzerOptions>(), sp.GetRequiredService<PipelineOptions>(),
             sp.GetRequiredService<DeepSeekOptions>().MaxAttempts, Path.GetTempPath(), sp.GetRequiredService<ILogger<AnalyzeJob>>(),
-            sp.GetRequiredService<IEmbeddingStore>()));
+            sp.GetRequiredService<IEmbeddingStore>(), sp.GetRequiredService<SpendRecorder>()));
         return builder.Build();
     }
 
@@ -127,7 +137,7 @@ internal static class FunctionHost
         services.AddSingleton<ICollectSender>(sp => new SqsCollectSender(sp.GetRequiredService<IAmazonSQS>(), Required(CollectQueueVariable)));
         services.AddSingleton(sp => new AnalysisRequests(sp.GetRequiredKeyedService<IObjectStore>(SiteStore), sp.GetRequiredService<IJobStore>(),
             sp.GetRequiredService<JobProgress>(), sp.GetRequiredService<ICollectSender>(), sp.GetRequiredService<RequestOptions>(),
-            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AnalysisRequests>>()));
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AnalysisRequests>>(), sp.GetRequiredService<SpendCaps>()));
         return builder.Build();
     }
 
@@ -195,6 +205,10 @@ internal static class FunctionHost
             .Validate(o => o.EmbeddingRequestsPerSecond > 0 && o.EmbeddingConcurrency >= 1, "Analyzer embedding pace out of range.")
             .ValidateOnStart();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<AnalyzerOptions>>().Value);
+        services.AddOptions<SpendCaps>().Bind(builder.Configuration.GetSection(SpendCaps.SectionName))
+            .Validate(o => o.DailyCapUsd > 0 && o.MonthlyCapUsd >= o.DailyCapUsd, "Spend caps out of range.")
+            .ValidateOnStart();
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<SpendCaps>>().Value);
         services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client());
         services.AddKeyedSingleton<IObjectStore>(DataStore, (sp, _) => new S3ObjectStore(sp.GetRequiredService<IAmazonS3>(), Required(DataBucketVariable)));
         services.AddKeyedSingleton<IObjectStore>(SiteStore, (sp, _) => new S3ObjectStore(sp.GetRequiredService<IAmazonS3>(), Required(SiteBucketVariable)));

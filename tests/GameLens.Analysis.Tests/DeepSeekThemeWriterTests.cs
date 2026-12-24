@@ -18,14 +18,17 @@ public class DeepSeekThemeWriterTests
         {
             model,
             choices = new[] { new { index = 0, message = new { role = "assistant", content }, finish_reason = finish } },
+            usage = new { prompt_tokens = 1_000, completion_tokens = 100, total_tokens = 1_100, prompt_cache_hit_tokens = 400, prompt_cache_miss_tokens = 600 },
         });
 
-    private static (DeepSeekThemeWriter Writer, FakeHandler Handler) Create(params HttpResponseMessage[] responses)
+    private static (DeepSeekThemeWriter Writer, FakeHandler Handler) Create(params HttpResponseMessage[] responses) => Create(null, responses);
+
+    private static (DeepSeekThemeWriter Writer, FakeHandler Handler) Create(SpendMeter? spend, params HttpResponseMessage[] responses)
     {
         var handler = new FakeHandler(responses);
         var options = new DeepSeekOptions { ApiKey = "test-key", RetryBaseDelay = TimeSpan.Zero };
         var http = new HttpClient(handler) { BaseAddress = options.BaseAddress };
-        return (new DeepSeekThemeWriter(http, options, TimeProvider.System), handler);
+        return (new DeepSeekThemeWriter(http, options, TimeProvider.System, spend), handler);
     }
 
     private static HttpResponseMessage Ok(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
@@ -121,6 +124,84 @@ public class DeepSeekThemeWriterTests
 
         Assert.False(ex.Transient);
         Assert.Equal(3, handler.Bodies.Count);
+    }
+
+    [Fact]
+    public async Task Describe_ChargesEveryAttempt_FromUsage_IncludingARejectedAnswer()
+    {
+        var spend = new SpendMeter(new SpendPrices());
+        var (writer, _) = Create(spend, Ok(Completion("not json")), Ok(Completion(Good)));
+
+        await writer.DescribeAsync(Request, TestContext.Current.CancellationToken);
+
+        var entry = spend.Drain()!;
+        Assert.Equal((800L, 1_200L, 200L), (entry.ChatCacheHitTokens, entry.ChatCacheMissTokens, entry.ChatOutputTokens));
+    }
+
+    [Fact]
+    public async Task Describe_ServerError_ChargesTheEstimate_ButAThrottleChargesNothing()
+    {
+        var spend = new SpendMeter(new SpendPrices());
+        var (writer, _) = Create(spend, new HttpResponseMessage(HttpStatusCode.TooManyRequests),
+            new HttpResponseMessage(HttpStatusCode.InternalServerError), Ok(Completion(Good)));
+
+        await writer.DescribeAsync(Request, TestContext.Current.CancellationToken);
+
+        var entry = spend.Drain()!;
+        Assert.Equal(400, entry.ChatCacheHitTokens);                 // only the answer that had usage
+        Assert.Equal(new DeepSeekOptions().MaxTokens + 100, entry.ChatOutputTokens);   // the 5xx charged at max_tokens
+    }
+
+    [Fact]
+    public async Task Describe_TimeoutOrNetworkError_ChargesTheEstimate()
+    {
+        var spend = new SpendMeter(new SpendPrices());
+        var handler = new ThrowingHandler(new TaskCanceledException("timeout"), new HttpRequestException("reset"));
+        var options = new DeepSeekOptions { ApiKey = "test-key", RetryBaseDelay = TimeSpan.Zero, MaxAttempts = 2 };
+        var writer = new DeepSeekThemeWriter(new HttpClient(handler) { BaseAddress = options.BaseAddress }, options, TimeProvider.System, spend);
+
+        await Assert.ThrowsAsync<ThemeWriterException>(() => writer.DescribeAsync(Request, TestContext.Current.CancellationToken));
+
+        Assert.Equal(2 * options.MaxTokens, spend.Drain()!.ChatOutputTokens);
+    }
+
+    [Fact]
+    public async Task Describe_CutByTheDeadline_ChargesTheEstimate_AndStops()
+    {
+        var spend = new SpendMeter(new SpendPrices());
+        using var deadline = new CancellationTokenSource();
+        var handler = new ThrowingHandler(onSend: deadline.Cancel);
+        var options = new DeepSeekOptions { ApiKey = "test-key", RetryBaseDelay = TimeSpan.Zero };
+        var writer = new DeepSeekThemeWriter(new HttpClient(handler) { BaseAddress = options.BaseAddress }, options, TimeProvider.System, spend);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer.DescribeAsync(Request, deadline.Token));
+
+        Assert.Equal(options.MaxTokens, spend.Drain()!.ChatOutputTokens);
+    }
+
+    /// <summary>Throws the given exceptions in turn; with <c>onSend</c>, fires it and waits for the request's cancellation.</summary>
+    private sealed class ThrowingHandler(params Exception[] failures) : HttpMessageHandler
+    {
+        private readonly Queue<Exception> _failures = new(failures);
+
+        public ThrowingHandler(Action onSend)
+            : this()
+        {
+            OnSend = onSend;
+        }
+
+        private Action? OnSend { get; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (OnSend is not null)
+            {
+                OnSend();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            throw _failures.Dequeue();
+        }
     }
 
     [Fact]

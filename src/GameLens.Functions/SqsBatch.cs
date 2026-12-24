@@ -16,7 +16,11 @@ namespace GameLens.Functions;
 /// </summary>
 internal static partial class SqsBatch
 {
-    public static readonly TimeSpan SafetyMargin = TimeSpan.FromSeconds(30);
+    /// <summary>
+    /// After the deadline: final embedding flush (15 s) + spend flush (5 s) + cache save (20 s) +
+    /// closing the job on the last receive (20 s) = 60 s, plus 15 s to spare (D-048).
+    /// </summary>
+    public static readonly TimeSpan SafetyMargin = TimeSpan.FromSeconds(75);
 
     public static async Task<SQSBatchResponse> ProcessAsync(
         SQSEvent sqsEvent,

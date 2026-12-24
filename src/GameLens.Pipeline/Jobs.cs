@@ -34,6 +34,11 @@ public enum RequestOutcome
     UnknownGame,
     DailyLimit,
     MonthlyLimit,
+
+    /// <summary>Today's recorded spend reached the daily spend cap (D-048).</summary>
+    DailySpendLimit,
+
+    MonthlySpendLimit,
 }
 
 /// <param name="RequestId">Of the new or the existing job.</param>
@@ -42,7 +47,8 @@ public sealed record AnalysisRequestResult(RequestOutcome Outcome, string? Reque
 
 /// <param name="Daily">Null: no cap (owner).</param>
 /// <param name="StaleAfter">An active job not updated for this long is expired: longer than every retry of both queues.</param>
-public sealed record RequestLimits(int? Daily, int? Monthly, TimeSpan StaleAfter);
+/// <param name="DailySpendMicroUsd">Spend caps in micro-dollars (D-048); null for the owner, like the count caps.</param>
+public sealed record RequestLimits(int? Daily, int? Monthly, TimeSpan StaleAfter, long? DailySpendMicroUsd = null, long? MonthlySpendMicroUsd = null);
 
 /// <summary>The jobs table. One call per method, each atomic on its own (no distributed transaction).</summary>
 public interface IJobStore

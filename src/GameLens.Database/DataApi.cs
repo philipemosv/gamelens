@@ -23,6 +23,13 @@ public sealed class Row(IReadOnlyDictionary<string, object?> values)
     };
 
     public string RequiredText(string column) => Text(column) ?? throw new InvalidDataException($"Column {column} is null.");
+
+    /// <summary>A bigint column (cast numeric results such as SUM to bigint in the SQL: numeric comes back as text).</summary>
+    public long RequiredLong(string column) => Values.GetValueOrDefault(column) switch
+    {
+        long l => l,
+        var other => throw new InvalidDataException($"Column {column} is not a bigint ({other?.GetType().Name ?? "null"})."),
+    };
 }
 
 public sealed record SqlResult(IReadOnlyList<Row> Rows, long Affected);

@@ -46,11 +46,99 @@ public sealed class AnalyzeTests : IDisposable
         await job.HandleAsync(new CollectRequest(Messages.Schema, RequestId, 42, "Test Game", CollectTests.Now), TestContext.Current.CancellationToken);
     }
 
-    private AnalyzeJob Job(IEmbeddingStore? store = null)
+    private readonly FakeSpendLedger _ledger = new();
+    private readonly SpendMeter _meter = new(new SpendPrices());
+
+    private AnalyzeJob Job(IEmbeddingStore? store = null, bool withSpend = false)
     {
-        var analyzer = new ThemeAnalyzer(_embeddings, new FakeAnalysis.Writer(), new FakeAnalysis.Classifier(), _analyzerOptions, NullLogger<ThemeAnalyzer>.Instance);
+        IEmbeddingClient embeddings = withSpend ? new MeteredEmbeddingClient(_embeddings, _meter) : _embeddings;
+        var analyzer = new ThemeAnalyzer(embeddings, new FakeAnalysis.Writer(), new FakeAnalysis.Classifier(), _analyzerOptions, NullLogger<ThemeAnalyzer>.Instance);
+        var spend = withSpend ? new SpendRecorder(_meter, _ledger, new SpendCaps(), NullLogger<SpendRecorder>.Instance) : null;
         return new AnalyzeJob(_data, analyzer, new ReportPublisher(_site, _options, NullLogger<ReportPublisher>.Instance),
-            _analyzerOptions, _options, writerAttempts: 1, _work, NullLogger<AnalyzeJob>.Instance, store);
+            _analyzerOptions, _options, writerAttempts: 1, _work, NullLogger<AnalyzeJob>.Instance, store, spend);
+    }
+
+    [Fact]
+    public async Task Analyze_RecordsWhatTheRunSpent_UnderItsRequest()
+    {
+        await SnapshotAsync();
+
+        await Job(withSpend: true).HandleAsync(Request(), TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(_ledger.Entries);
+        Assert.All(_ledger.Entries, e => Assert.Equal(RequestId, e.RequestId));
+        Assert.True(_ledger.Entries.Sum(e => e.Entry.EmbeddingTokens) > 0);
+        Assert.Null(_meter.Drain());   // nothing left unrecorded
+    }
+
+    [Fact]
+    public async Task Analyze_OverTheDailySpendCap_IsTerminalAndPaysNothing()
+    {
+        await SnapshotAsync();
+        _ledger.Totals = new SpendTotals(new SpendCaps().DailyMicroUsd, 0, OwnerJob: false);
+
+        var ex = await Assert.ThrowsAsync<TerminalPipelineException>(() => Job(withSpend: true).HandleAsync(Request(), TestContext.Current.CancellationToken));
+
+        Assert.Contains("Daily spend cap", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(0, _embeddings.Calls);
+    }
+
+    [Fact]
+    public async Task Analyze_OverTheMonthlySpendCap_IsTerminal()
+    {
+        await SnapshotAsync();
+        _ledger.Totals = new SpendTotals(0, new SpendCaps().MonthlyMicroUsd, OwnerJob: false);
+
+        var ex = await Assert.ThrowsAsync<TerminalPipelineException>(() => Job(withSpend: true).HandleAsync(Request(), TestContext.Current.CancellationToken));
+
+        Assert.Contains("Monthly spend cap", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Analyze_OwnerJobOverTheSpendCap_StillRuns()
+    {
+        await SnapshotAsync();
+        _ledger.Totals = new SpendTotals(long.MaxValue, long.MaxValue, OwnerJob: true);
+
+        await Job(withSpend: true).HandleAsync(Request(), TestContext.Current.CancellationToken);
+
+        Assert.True(_embeddings.Calls > 0);
+    }
+
+    [Fact]
+    public async Task Analyze_SpendWriteFails_KeepsTheEntryWithItsIdAndRequest_AndTheNextFlushRecordsItOnce()
+    {
+        var recorder = new SpendRecorder(_meter, _ledger, new SpendCaps(), NullLogger<SpendRecorder>.Instance);
+        _meter.AddEmbedding(1_000);
+        _ledger.FailNext = true;
+
+        await recorder.FlushAsync("request-a", final: true, TestContext.Current.CancellationToken);   // never throws
+        _meter.AddEmbedding(2_000);
+        await recorder.FlushAsync("request-b", final: false, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, _ledger.Entries.Count);
+        var first = _ledger.Entries.Single(e => e.Id == _ledger.FailedIds.Single());
+        Assert.Equal(("request-a", 1_000L), (first.RequestId, first.Entry.EmbeddingTokens));
+        Assert.Equal("request-b", _ledger.Entries.Single(e => e.Id != first.Id).RequestId);
+    }
+
+    [Fact]
+    public async Task Analyze_DeadlineInTheMiddle_StillRecordsWhatWasPaid()
+    {
+        await SnapshotAsync();
+        using var deadline = new CancellationTokenSource();
+        _embeddings.AfterBatch = calls =>
+        {
+            if (calls == 3)
+            {
+                deadline.Cancel();
+            }
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Job(withSpend: true).HandleAsync(Request(), deadline.Token));
+
+        Assert.True(_ledger.Entries.Sum(e => e.Entry.EmbeddingTokens) > 0);
+        Assert.Null(_meter.Drain());
     }
 
     [Fact]

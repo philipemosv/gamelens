@@ -412,3 +412,13 @@ I asked for the answers this time; explanations recorded.
    The chart fills the area under the line, and an area's height encodes the share, so it must start at zero: from 70%, 85% looks twice as large as 77%. The old axis zoomed to the tens below the lowest month, which made a 3-point dip look like a collapse. The tooltip and the table still give exact values.
 5. **Why are the `ids/` files written before `current.json`?**
    `current.json` is the pointer that tells pages which catalog version to read. Switched first, it would point for a few seconds at a version whose files do not exist yet, and search and name lookups would fail (S3 answers 403 for a missing key). Writing every file first and the pointer last makes the switch atomic for readers. SQL Server: load a staging table, then switch a synonym or `sp_rename` at the end.
+
+### A spend ledger with idempotency keys (stage 7, D-048)
+To cap spend in dollars, the system must know what each analysis cost. Every DeepSeek answer reports its tokens (`usage`); embeddings are estimated by length. A meter adds them up during the run, and after each phase the total so far becomes one row in a `spend` table. Each row gets its id **before** it is written: if the write is retried (a network blip), the database ignores the copy (`ON CONFLICT DO NOTHING`); if a paid call really happened again (SQS delivered the message twice), it is a new row, because it was paid again. Totals are `SUM`s. SQL Server comparison: an append-only ledger table with a client-generated key, instead of an `UPDATE balance = balance + x` that a retry would apply twice.
+
+### Why the cap is checked twice (stage 7, D-048)
+The request checks spend already recorded, but an analysis records its spend only while it runs. Ten requests in a row would all pass before the first one spends anything. So the analyze stage checks again right before its first paid call: jobs queued before the cap was hit stop there. What can still go over is bounded by the runs already started (2 at a time, each capped at US$ 1). Like checking stock when the order is placed and again when it is picked.
+
+### Money as integers (stage 7, D-048)
+Amounts are stored as bigint micro-dollars (US$ 1 = 1,000,000). `float` cannot hold 0.1 exactly, and the Data API returns PostgreSQL `numeric` as text, so an integer is the only type that travels exactly. Rounding is always up, so many small calls never add up to less than they cost. Same idea as storing cents in a `bigint` instead of a `money` or `float` column.
+

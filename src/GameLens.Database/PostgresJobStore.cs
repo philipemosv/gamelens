@@ -11,7 +11,8 @@ public sealed class PostgresJobStore(IDataApi db) : IJobStore
 
     internal const string RequestSql =
         "SELECT outcome, request_id, status, game_name FROM request_analysis(CAST(:app_id AS integer), CAST(:request_id AS uuid), "
-        + ":requested_by, CAST(:fallback_name AS text), CAST(:daily_cap AS integer), CAST(:monthly_cap AS integer), CAST(:stale_after AS interval))";
+        + ":requested_by, CAST(:fallback_name AS text), CAST(:daily_cap AS integer), CAST(:monthly_cap AS integer), CAST(:stale_after AS interval), "
+        + "CAST(:daily_spend_cap AS bigint), CAST(:monthly_spend_cap AS bigint))";
 
     internal const string MoveSql =
         "UPDATE jobs SET status = :status, detail = :detail, updated_at = now() "
@@ -29,6 +30,8 @@ public sealed class PostgresJobStore(IDataApi db) : IJobStore
             ["daily_cap"] = limits.Daily,
             ["monthly_cap"] = limits.Monthly,
             ["stale_after"] = ((long)limits.StaleAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture) + " seconds",
+            ["daily_spend_cap"] = limits.DailySpendMicroUsd,
+            ["monthly_spend_cap"] = limits.MonthlySpendMicroUsd,
         }, cancellationToken).ConfigureAwait(false);
 
         var row = result.Rows.Count == 1 ? result.Rows[0] : throw new InvalidDataException($"request_analysis returned {result.Rows.Count} rows.");
@@ -39,6 +42,8 @@ public sealed class PostgresJobStore(IDataApi db) : IJobStore
             "unknown-game" => RequestOutcome.UnknownGame,
             "daily-limit" => RequestOutcome.DailyLimit,
             "monthly-limit" => RequestOutcome.MonthlyLimit,
+            "daily-spend-limit" => RequestOutcome.DailySpendLimit,
+            "monthly-spend-limit" => RequestOutcome.MonthlySpendLimit,
             var other => throw new InvalidDataException($"Unknown request_analysis outcome '{other}'."),
         };
         var status = row.Text("status");
