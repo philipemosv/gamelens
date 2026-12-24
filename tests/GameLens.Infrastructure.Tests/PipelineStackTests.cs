@@ -9,26 +9,11 @@ namespace GameLens.Infrastructure.Tests;
 
 public sealed class PipelineStackTests
 {
-    private static Template Synth(string? alertEmail = null)
-    {
-        var app = new App();
-        var env = new Amazon.CDK.Environment { Account = "111122223333", Region = "us-east-2" };
-        var site = new SiteStack(app, "Site", new StackProps { Env = env });
-        var asset = Path.Combine(Path.GetTempPath(), "gamelens-functions-asset");
-        Directory.CreateDirectory(asset);
-        File.WriteAllText(Path.Combine(asset, "GameLens.Functions.dll"), "placeholder");
-        return Template.FromStack(new PipelineStack(app, "Pipeline", new PipelineStackProps
-        {
-            Env = env,
-            SiteBucket = site.Bucket,
-            FunctionsAsset = asset,
-            AlertEmail = alertEmail,
-        }));
-    }
+    private static Template Synth(string? alertEmail = null) => TestStacks.Build(alertEmail).Pipeline;
 
     private static readonly string[] Arm64 = ["arm64"];
 
-    private static readonly Lazy<Template> Pipeline = new(() => Synth());
+    private static readonly Lazy<Template> Pipeline = new(() => TestStacks.Pipeline);
 
     private static Dictionary<string, object> Props(params (string Key, object Value)[] items) => items.ToDictionary(i => i.Key, i => i.Value);
 
@@ -116,16 +101,21 @@ public sealed class PipelineStackTests
     }
 
     private const string Site = "Site:ExportsOutputFnGetAttSiteBucket397A1860ArnB404F589";
+    private const string Cluster = "arn:AWS::Partition:rds:us-east-2:111122223333:cluster:Data:ExportsOutputRefDatabaseB269D8BB88F4B1C4";
+    private const string Secret = "Data:ExportsOutputRefDatabaseSecretAttachmentE5D1B020633AEB73";
 
     [Fact]
-    public void Collector_CanOnlyWriteSnapshotsAndQueueTheAnalysis()
+    public void Collector_CanOnlyWriteSnapshotsAndStatus_QueueTheAnalysis_AndMoveJobs()
     {
         Assert.Equal(
         [
+            $"rds-data:ExecuteStatement on {Cluster}",
             "s3:GetObject on DataBucketE3889A50/snapshots/*",
             "s3:ListBucket on DataBucketE3889A50",
             "s3:PutObject on DataBucketE3889A50/snapshots/*",
             "s3:PutObject on DataBucketE3889A50/status/*",
+            $"s3:PutObject on {Site}/data/status/*",
+            $"secretsmanager:GetSecretValue on {Secret}",
             "sqs:ChangeMessageVisibility on GamelensCollect4AAAFA0A",
             "sqs:DeleteMessage on GamelensCollect4AAAFA0A",
             "sqs:GetQueueAttributes on GamelensAnalyze2309865D",
@@ -143,6 +133,7 @@ public sealed class PipelineStackTests
         Assert.Equal(
         [
             "bedrock:InvokeModel on arn:aws:bedrock:us-east-1::foundation-model/cohere.embed-v4:0",
+            $"rds-data:ExecuteStatement on {Cluster}",
             "s3:GetObject on DataBucketE3889A50/analysis/*",
             "s3:GetObject on DataBucketE3889A50/cache/*",
             "s3:GetObject on DataBucketE3889A50/snapshots/*",
@@ -155,6 +146,8 @@ public sealed class PipelineStackTests
             "s3:PutObject on DataBucketE3889A50/status/*",
             $"s3:PutObject on {Site}/data/games.json",
             $"s3:PutObject on {Site}/data/reports/*",
+            $"s3:PutObject on {Site}/data/status/*",
+            $"secretsmanager:GetSecretValue on {Secret}",
             "sqs:ChangeMessageVisibility on GamelensAnalyze2309865D",
             "sqs:DeleteMessage on GamelensAnalyze2309865D",
             "sqs:GetQueueAttributes on GamelensAnalyze2309865D",
@@ -165,11 +158,58 @@ public sealed class PipelineStackTests
     }
 
     [Fact]
-    public void ErrorLogs_FromBothFunctions_RaiseAnAlarm()
+    public void Importer_ReadsOnlyTheSteamKey_AndWritesOnlyCatalogFiles()
+    {
+        Assert.Equal(
+        [
+            $"rds-data:ExecuteStatement on {Cluster}",
+            $"s3:DeleteObject on {Site}/data/catalog/*",
+            $"s3:GetObject on {Site}/data/catalog/*",
+            $"s3:ListBucket on {Site}",
+            $"s3:PutObject on {Site}/data/catalog/*",
+            $"secretsmanager:GetSecretValue on {Secret}",
+            "ssm:GetParameter on arn:AWS::Partition:ssm:us-east-2:111122223333:parameter/gamelens/steam-api-key",
+        ], Grants("Importer"));
+    }
+
+    [Fact]
+    public void Importer_RunsWeekly_AndAlarmsWhenItFails()
+    {
+        Pipeline.Value.HasResourceProperties("AWS::Scheduler::Schedule", Props(
+            ("ScheduleExpression", "cron(0 6 ? * MON *)"),
+            ("State", "ENABLED")));
+        Pipeline.Value.HasResourceProperties("AWS::CloudWatch::Alarm", Props(("AlarmName", "gamelens-catalog-import-failed"), ("MetricName", "Errors")));
+    }
+
+    [Fact]
+    public void Database_AwakeForThreeHours_RaisesAnAlarm()
+    {
+        Pipeline.Value.HasResourceProperties("AWS::CloudWatch::Alarm", Props(
+            ("AlarmName", "gamelens-database-awake"),
+            ("MetricName", "ServerlessDatabaseCapacity"),
+            ("Statistic", "Minimum"),
+            ("Period", 3600),
+            ("EvaluationPeriods", 3),
+            ("Threshold", 0),
+            ("ComparisonOperator", "GreaterThanThreshold")));
+    }
+
+    [Theory]
+    [InlineData("gamelens-collect", "5")]
+    [InlineData("gamelens-analyze", "3")]
+    public void Worker_KnowsItsQueueMaxReceiveCount(string name, string maxReceiveCount)
+    {
+        Pipeline.Value.HasResourceProperties("AWS::Lambda::Function", Props(
+            ("FunctionName", name),
+            ("Environment", Props(("Variables", Match.ObjectLike(Props(("GAMELENS_MAX_RECEIVE_COUNT", maxReceiveCount))))))));
+    }
+
+    [Fact]
+    public void ErrorLogs_FromEveryFunction_RaiseAnAlarm()
     {
         var filters = Resources("AWS::Logs::MetricFilter").Select(f => f.GetProperty("Properties")).ToList();
 
-        Assert.Equal(2, filters.Count);
+        Assert.Equal(3, filters.Count);
         Assert.All(filters, f => Assert.Equal("{ $.LogLevel = \"Error\" }", f.GetProperty("FilterPattern").GetString()));
         Pipeline.Value.HasResourceProperties("AWS::CloudWatch::Alarm", Props(("AlarmName", "gamelens-pipeline-errors"), ("MetricName", "PipelineErrors")));
     }

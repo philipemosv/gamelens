@@ -109,7 +109,7 @@ cd src/GameLens.Infrastructure
 npx aws-cdk@2.1152.0 deploy GameLensSite GameLensPipeline   # optional: -c alertEmail=you@example.com
 ```
 
-Analyse a game (any Steam app id; `--name` is needed when it is not in `games.json`):
+Analyse a game as the owner (no caps; goes through the same database rules; `--name` is needed when the game is not in the imported catalog):
 
 ```bash
 export AWS_PROFILE=gamelens-admin AWS_REGION=us-east-2
@@ -117,6 +117,40 @@ dotnet run --project src/GameLens.Request -- --app 504230 --name "Celeste"
 dotnet run --project src/GameLens.Request -- --status <request id>
 aws logs tail /aws/lambda/gamelens-analyze --follow
 ```
+
+## Public requests, database and catalog (stage 6)
+
+Visitors search the whole Steam catalog (static shards, with thumbnails) and can ask for an analysis from a game's page;
+the page follows the job through `data/status/{appId}.json`. Requests go through `POST /api/analyses`
+(CloudFront → API Gateway → Lambda) and the SQL function `request_analysis` on Aurora Serverless v2 (Data API, pauses when idle).
+Caps: 10 new analyses per UTC day and 150 per month. See D-043.
+
+First time only, the owner stores a Steam Web API key (in a real terminal):
+
+```bash
+scripts/set-steam-key.sh
+```
+
+Deploy order (the database first, then its schema, then what uses it):
+
+```bash
+dotnet publish src/GameLens.Functions -c Release -r linux-arm64 -o artifacts/functions
+cd src/GameLens.Infrastructure
+npx aws-cdk@2.1152.0 deploy GameLensData
+cd ../..
+AWS_PROFILE=gamelens-admin AWS_REGION=us-east-2 dotnet run --project src/GameLens.Migrate
+cd src/GameLens.Infrastructure
+npx aws-cdk@2.1152.0 deploy GameLensSite GameLensPipeline
+aws lambda invoke --function-name gamelens-import-catalog /dev/null   # first catalog import; then weekly
+```
+
+Database integration tests (Docker required):
+
+```bash
+GAMELENS_DB_TESTS=1 dotnet test --project tests/GameLens.Database.Tests
+```
+
+Teardown steps are in D-043 (deletion protection, final snapshot, secret and parameters).
 
 ## How this project is built
 

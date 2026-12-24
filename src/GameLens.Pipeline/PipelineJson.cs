@@ -32,6 +32,7 @@ public sealed record StageStatus(string RequestId, uint AppId, string Stage, str
 [JsonSerializable(typeof(AnalyzeRequest))]
 [JsonSerializable(typeof(SnapshotManifest))]
 [JsonSerializable(typeof(StageStatus))]
+[JsonSerializable(typeof(PublicStatus))]
 [JsonSerializable(typeof(Review))]
 [JsonSerializable(typeof(MonthlySeries))]
 internal sealed partial class PipelineJsonContext : JsonSerializerContext;

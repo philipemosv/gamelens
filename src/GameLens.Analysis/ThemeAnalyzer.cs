@@ -107,6 +107,9 @@ public sealed partial class ThemeAnalyzer(
     AnalyzerOptions options,
     ILogger<ThemeAnalyzer> logger)
 {
+    /// <summary>Longest wait for the last embedding flush (D-043).</summary>
+    public static readonly TimeSpan FinalFlushTimeout = TimeSpan.FromSeconds(15);
+
     private const string PromptVersion = "theme-v1";
     private const string GroupingPromptVersion = "consolidate-v1";
     private const string ClassifyPromptVersion = "classify-v1";
@@ -123,6 +126,9 @@ public sealed partial class ThemeAnalyzer(
     // One grouping call per polarity: ~10 short names in, groups with a few merged texts out.
     private const int EstimatedGroupingInputTokens = 1_500;
     private const int EstimatedGroupingOutputTokens = 1_000;
+
+    /// <summary>Cache keys of every review of the sample, to preload from a shared store before <see cref="Plan"/>.</summary>
+    public IReadOnlyList<string> EmbeddingKeys(ReviewSample sample) => [.. All(sample).Select(EmbeddingKey).Distinct(StringComparer.Ordinal)];
 
     /// <param name="attemptsPerCall">Most requests the writer may send per call (its retries), for a true worst case.</param>
     /// <param name="labelRounds">Most rounds a classifier call may take (skipped reviews asked again).</param>
@@ -236,8 +242,10 @@ public sealed partial class ThemeAnalyzer(
         }
         finally
         {
-            // Keep whatever was paid for, even if the run fails or is cancelled.
-            await cache.FlushEmbeddingsAsync(CancellationToken.None).ConfigureAwait(false);
+            // Keep whatever was paid for, even if the run fails or is cancelled. Bounded: a database
+            // still resuming must not eat the deadline margin; on failure the vectors go to the file.
+            using var bounded = new CancellationTokenSource(FinalFlushTimeout);
+            await cache.FlushEmbeddingsAsync(bounded.Token).ConfigureAwait(false);
         }
     }
 

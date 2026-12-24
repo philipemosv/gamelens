@@ -46,11 +46,60 @@ public sealed class AnalyzeTests : IDisposable
         await job.HandleAsync(new CollectRequest(Messages.Schema, RequestId, 42, "Test Game", CollectTests.Now), TestContext.Current.CancellationToken);
     }
 
-    private AnalyzeJob Job()
+    private AnalyzeJob Job(IEmbeddingStore? store = null)
     {
         var analyzer = new ThemeAnalyzer(_embeddings, new FakeAnalysis.Writer(), new FakeAnalysis.Classifier(), _analyzerOptions, NullLogger<ThemeAnalyzer>.Instance);
         return new AnalyzeJob(_data, analyzer, new ReportPublisher(_site, _options, NullLogger<ReportPublisher>.Instance),
-            _analyzerOptions, _options, writerAttempts: 1, _work, NullLogger<AnalyzeJob>.Instance);
+            _analyzerOptions, _options, writerAttempts: 1, _work, NullLogger<AnalyzeJob>.Instance, store);
+    }
+
+    [Fact]
+    public async Task Analyze_WithEmbeddingStore_KeepsVectorsThere_AndASecondRequestPaysNothing()
+    {
+        var store = new InMemoryEmbeddingStore();
+        await SnapshotAsync();
+        await Job(store).HandleAsync(Request(), TestContext.Current.CancellationToken);
+        var paid = _embeddings.Calls;
+        _data.Objects.Clear();
+        await SnapshotAsync();
+
+        await Job(store).HandleAsync(Request(), TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(store.Vectors);
+        Assert.False(_data.Objects.ContainsKey(StorageKeys.Cache(42) + "embeddings.jsonl"));
+        Assert.Equal(paid, _embeddings.Calls);
+    }
+
+    [Fact]
+    public async Task Analyze_WithEmbeddingStore_MovesVectorsFromAnOldFileCacheIntoIt()
+    {
+        await SnapshotAsync();
+        await Job().HandleAsync(Request(), TestContext.Current.CancellationToken);
+        var paid = _embeddings.Calls;
+        _data.Objects.Remove(StorageKeys.Themes(42, RequestId), out _);
+        var store = new InMemoryEmbeddingStore();
+
+        await Job(store).HandleAsync(Request(), TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(store.Vectors);
+        Assert.Equal(paid, _embeddings.Calls);
+    }
+
+    [Fact]
+    public async Task Analyze_EmbeddingStoreDown_KeepsPaidVectorsInTheFileCache_ForTheNextRun()
+    {
+        var store = new InMemoryEmbeddingStore { Down = true };
+        await SnapshotAsync();
+        await Job(store).HandleAsync(Request(), TestContext.Current.CancellationToken);
+        var paid = _embeddings.Calls;
+        Assert.True(_data.Objects.ContainsKey(StorageKeys.Cache(42) + "embeddings.jsonl"));
+        _data.Objects.Remove(StorageKeys.Themes(42, RequestId), out _);
+        store.Down = false;
+
+        await Job(store).HandleAsync(Request(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(paid, _embeddings.Calls);
+        Assert.NotEmpty(store.Vectors);
     }
 
     private ReportDocument PublishedReport() => ContractJson.ReadReport(new MemoryStream(_site.Read(StorageKeys.SiteReport(42))));

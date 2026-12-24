@@ -90,6 +90,24 @@ internal sealed class S3ObjectStore(IAmazonS3 s3, string bucket) : IObjectStore
         return s3.PutObjectAsync(request, cancellationToken);
     }
 
+    /// <summary>DeleteObjects: up to 1,000 keys per call.</summary>
+    public async Task DeleteAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken)
+    {
+        foreach (var chunk in keys.Chunk(1000))
+        {
+            var response = await s3.DeleteObjectsAsync(new DeleteObjectsRequest
+            {
+                BucketName = bucket,
+                Objects = [.. chunk.Select(k => new KeyVersion { Key = k })],
+                Quiet = true,
+            }, cancellationToken).ConfigureAwait(false);
+            if (response.DeleteErrors is { Count: > 0 } errors)
+            {
+                throw new IOException($"{errors.Count} objects not deleted, first: {errors[0].Key} ({errors[0].Code}).");
+            }
+        }
+    }
+
     private PutObjectRequest Request(string key, byte[] content, ObjectHeaders headers)
     {
         var request = new PutObjectRequest

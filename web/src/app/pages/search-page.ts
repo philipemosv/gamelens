@@ -3,7 +3,7 @@ import { Router } from '@angular/router';
 
 import { GameIndexEntry } from '../data/contract';
 import { GameDataService } from '../data/game-data.service';
-import { GameSearch } from '../search/game-search';
+import { GameSearch, Suggestion } from '../search/game-search';
 
 @Component({
   selector: 'app-search-page',
@@ -11,7 +11,7 @@ import { GameSearch } from '../search/game-search';
   template: `
     <section class="hero">
       <h1>What do players think?</h1>
-      <p>Search a game to see what players complain about and praise in their Steam reviews.</p>
+      <p>Search any Steam game to see what players complain about and praise in their reviews.</p>
       @if (games(); as list) {
         <app-game-search [games]="list" (selected)="open($event)" />
       } @else if (error()) {
@@ -57,7 +57,8 @@ export class SearchPage {
       .catch(() => this.error.set('The game list could not be loaded. Please reload the page.'));
   }
 
-  protected open(game: GameIndexEntry): void {
-    void this.router.navigate(['/games', game.appId]);
+  /** The name travels in the navigation state: a game without a report has no file to read it from. */
+  protected open(game: Suggestion): void {
+    void this.router.navigate(['/games', game.appId], { state: { name: game.name } });
   }
 }

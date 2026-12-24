@@ -14,6 +14,20 @@ public interface IEmbeddingClient
 }
 
 /// <summary>
+/// Shared store of paid embeddings, keyed by <see cref="AnalysisCache.Key"/> (model + text). The
+/// functions use PostgreSQL with pgvector (GameLens.Database): concurrent analyses add rows, and
+/// none can overwrite another's, which a shared file could (D-043).
+/// </summary>
+public interface IEmbeddingStore
+{
+    /// <returns>Only the keys found.</returns>
+    Task<IReadOnlyDictionary<string, float[]>> GetAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
+
+    /// <summary>Insert-only: a key already stored keeps its vector (same model and text give the same vector).</summary>
+    Task AddAsync(IReadOnlyCollection<KeyValuePair<string, float[]>> embeddings, CancellationToken cancellationToken);
+}
+
+/// <summary>
 /// Names clusters of reviews and groups names that describe the same complaint or praise.
 /// Implemented by DeepSeek (GameLens.DeepSeek); swappable for Bedrock.
 /// </summary>

@@ -19,9 +19,12 @@ public sealed class AnalysisCache : IDisposable
     private readonly ConcurrentDictionary<string, float[]> _embeddings;
     private readonly ConcurrentDictionary<string, bool> _newEmbeddings = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _flush = new(1, 1);
+    private readonly IEmbeddingStore? _store;
 
-    public AnalysisCache(string analysisDirectory)
+    /// <param name="store">Where new embeddings go instead of embeddings.jsonl. Load them first with <see cref="PreloadEmbeddingsAsync"/>.</param>
+    public AnalysisCache(string analysisDirectory, IEmbeddingStore? store = null)
     {
+        _store = store;
         _embeddingsPath = Path.Combine(analysisDirectory, "cache", "embeddings.jsonl");
         _themesDirectory = Path.Combine(analysisDirectory, "cache", "themes");
         _groupingsDirectory = Path.Combine(analysisDirectory, "cache", "groupings");
@@ -48,9 +51,38 @@ public sealed class AnalysisCache : IDisposable
     }
 
     /// <summary>
-    /// Appends only the new vectors. Called every 100 embeddings and at the end of a run, so an
+    /// Loads from the store the vectors of <paramref name="keys"/>. A vector this cache already
+    /// had from embeddings.jsonl but the store lacks is queued for the next flush: old file caches
+    /// move into the store as they are used.
+    /// </summary>
+    public async Task PreloadEmbeddingsAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken)
+    {
+        if (_store is null)
+        {
+            return;
+        }
+
+        var stored = await _store.GetAsync(keys, cancellationToken).ConfigureAwait(false);
+        foreach (var key in keys)
+        {
+            if (stored.TryGetValue(key, out var vector))
+            {
+                _embeddings[key] = vector;
+            }
+            else if (_embeddings.ContainsKey(key))
+            {
+                _newEmbeddings[key] = true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Appends only the new vectors (to the store, when there is one). Called every 100 embeddings and at the end of a run, so an
     /// interrupted run keeps what it paid for. One writer at a time.
     /// </summary>
+    /// <summary>Flushes that fell back to the file because the store failed (logged by the caller).</summary>
+    public int StoreFailures { get; private set; }
+
     public async Task FlushEmbeddingsAsync(CancellationToken cancellationToken)
     {
         await _flush.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -62,6 +94,28 @@ public sealed class AnalysisCache : IDisposable
             }
 
             var keys = _newEmbeddings.Keys.Order(StringComparer.Ordinal).ToList();
+            if (_store is not null)
+            {
+                try
+                {
+                    await _store.AddAsync([.. keys.Select(k => KeyValuePair.Create(k, _embeddings[k]))], cancellationToken).ConfigureAwait(false);
+                    foreach (var key in keys)
+                    {
+                        _newEmbeddings.TryRemove(key, out _);
+                    }
+
+                    return;
+                }
+#pragma warning disable CA1031 // Paid vectors must survive any store failure: they go to the file, which is uploaded with the cache.
+                catch (Exception)
+#pragma warning restore CA1031
+                {
+                    // The next run's PreloadEmbeddingsAsync moves them from the file into the store.
+                    StoreFailures++;
+                    cancellationToken = CancellationToken.None;
+                }
+            }
+
             Directory.CreateDirectory(Path.GetDirectoryName(_embeddingsPath)!);
             var lines = keys.Select(k => JsonSerializer.Serialize(new CachedEmbedding(k, _embeddings[k]), AnalysisJson.Context.CachedEmbedding)).ToList();
             if (EndsWithoutNewLine(_embeddingsPath))

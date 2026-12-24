@@ -351,3 +351,30 @@ I asked for the answers this time; explanations recorded.
    Optimistic concurrency with S3 conditional writes. Each writer reads `games.json` and its **ETag** (a version stamp), adds its game, and writes with `If-Match: <etag>`. The first write wins and changes the ETag; the second gets 412 (or 409), reads the new file that already has the other game, merges again and retries, up to 5 times with random waits. The report is written before the index, so the index never lists a missing file. SQL Server comparison: a `rowversion` column and `UPDATE ... WHERE Id = @id AND RowVersion = @read`, retrying when 0 rows change. No lock and no database needed.
 5. **Why cancel 30 seconds before the Lambda timeout instead of letting time run out?**
    At the timeout Lambda kills the process: no `catch`, no `finally`, nothing more runs. The cache of paid embeddings lives in `/tmp` and is uploaded to S3 at the end, so a kill would lose everything paid in that run, and the retry would pay again. Cancelling 30 s earlier makes the code stop cleanly, the `finally` uploads the cache, and the message returns to the queue; the retry reuses what was paid. There is a test that cancels after 3 of 8 batches and checks the retry makes only the 5 missing calls. .NET comparison: a hosted service that honours the `CancellationToken` during shutdown instead of being killed by the host's timeout.
+
+## Stage 6: a public API, a serverless database and static search
+
+### Aurora Serverless v2 with auto-pause
+A managed PostgreSQL whose size is measured in ACUs (about 2 GB of memory each) and changes with the load. With a minimum of 0 ACU it **pauses** after a set idle time (here 5 minutes) and costs only storage while paused. The first call after a pause wakes it, which takes about 15 s (30 s or more after a day asleep). SQL Server comparison: Azure SQL serverless with auto-pause. The catch: anything that keeps a connection open (a pool, RDS Proxy, a reader instance) keeps it awake and billing, so the design must make sure that only real work reaches it.
+
+### RDS Data API instead of connections
+An HTTPS endpoint that runs one SQL statement per call, authenticated with IAM plus a Secrets Manager secret. No connection string, no pool, no VPC for the Lambdas, no NAT gateway. Limits: one statement per call (so migrations are one statement per file), 1 MiB per answer, no arrays as parameters. While the database is waking up the call fails with `DatabaseResumingException`, which our code retries within a time budget. Comparison: like calling a stored procedure over a REST gateway instead of opening a `SqlConnection`.
+
+### Keeping the database asleep: status files
+Visitors poll for progress every few seconds. If that went to the database it would never pause. Instead, the pipeline writes a small public file `data/status/{appId}.json` after each state change, cached 5 s by CloudFront, and the page polls that file. The database holds the truth (and enforces the rules); S3 holds a copy for reading. Comparison: a read model in CQRS, or a denormalised reporting table fed by the writes.
+
+### Atomic rules in one SQL function
+"One job per game" and "at most 10 per day" must hold when ten visitors click together. Checking in C# first and inserting after would race. `request_analysis` does it all in one transaction: a partial unique index (`WHERE status IN active states`) makes a second active job impossible, the counter upsert has a `WHERE analyses < cap` guard, and a savepoint (`BEGIN ... EXCEPTION`) undoes the job when a cap is hit. SQL Server comparison: a filtered unique index, `MERGE` with `HOLDLOCK`, and `SAVE TRANSACTION` with `TRY...CATCH`.
+
+### API Gateway HTTP API and throttling
+A managed HTTP front door that calls a Lambda per request (US$ 1 per million). Its limits are per stage or per route, a token bucket: rate 1 request/s with a burst of 5. There is no per-IP limit; that needs WAF. Reserved concurrency 5 caps how many API Lambdas run at once. Comparison: ASP.NET Core rate limiting middleware, but global, not per client.
+
+### Search without a server: static shards
+A 210,000-name catalog is too big to download, and a search endpoint would wake the database. The importer splits names by the first 3 letters of each word into 6,210 small files; typing "eld" downloads `eld.json` (a few KB gzipped) and filters it in the browser. Files are written under a new version folder and a pointer file is switched last, so a visitor never sees half an import. Comparison: a precomputed index table, or Lucene segments that are written once and never modified.
+
+### CloudFront as a narrow proxy
+Thumbnails come from Steam's CDN through our CloudFront, so the page loads images only from its own domain. A CloudFront Function (JavaScript at the edge, before the cache) allows only the exact capsule path and rejects everything else, so the distribution cannot be used to fetch arbitrary Steam files.
+
+### Integration tests with Testcontainers
+Fakes cannot check SQL. Testcontainers starts a throwaway PostgreSQL with pgvector in Docker, the tests apply the real migrations and run the real function, including concurrent calls. They are opt-in (`GAMELENS_DB_TESTS=1`) and run in their own CI step, so normal unit tests stay offline and fast. Comparison: tests against a LocalDB or a SQL Server container instead of EF's in-memory provider.
+

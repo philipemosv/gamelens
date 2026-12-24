@@ -49,8 +49,8 @@ Issue → architecture → implementation → code review → change record → 
 Clean look, light background, one accent color (#2447D8), text #111827 and #4B5563, Space Grotesk for headings and Inter for body text.
 
 1. **Search:** title "What do players think?", one line of explanation and a single text field.
-2. **Typing:** suggestions appear below the field, with the game's name and total reviews.
-3. **Report:** game name, total and percentage of positive reviews, two columns ("Complaints" and "Praise") with three themes each, and a notice when the report is still partial. Below, a **chart of the positive percentage over time**, per month, to see whether the game launched badly and improved.
+2. **Typing:** suggestions appear below the field, with the game's Steam thumbnail, its name and total reviews, or "No report yet" for any other Steam game (from 3 letters on; games with a report first, then the closest names).
+3. **Report:** for a game without a report, a button "Analyze this game" and then the progress (waiting, reading reviews, finding themes) until the report appears. Otherwise: game name, total and percentage of positive reviews, two columns ("Complaints" and "Praise") with three themes each, and a notice when the report is still partial. Below, a **chart of the positive percentage over time**, per month, to see whether the game launched badly and improved.
 4. Footer: "Public Steam data. Not affiliated with Valve."
 
 Initial games: Elden Ring, Hollow Knight, Sekiro, Hades, Dead Cells, Lies of P (about 2.7 million reviews in total; start with English reviews only).
@@ -73,16 +73,17 @@ Initial games: Elden Ring, Hollow Knight, Sekiro, Hades, Dead Cells, Lies of P (
 - Early access counts: Hades and Dead Cells have thousands of reviews before their official release, so each game has a `reviewsSince` date.
 - Game list: `IStoreService/GetAppList` requires a free key. For the six initial games, a static `games.json` is enough.
 
-## 7. Target architecture on AWS (stages 4-5 built; API and database still designed)
+## 7. Target architecture on AWS (stages 4-6 built)
 
 ```
 Browser → CloudFront + S3 (site and finished reports)                                   [stage 4, built]
-        → API Gateway + Lambda (requests an analysis, shows progress)                     [stage 6]
+        → static catalog shards + status files on the site bucket (search, progress)      [stage 6, built]
+        → API Gateway + Lambda (requests an analysis: caps, one job per game)             [stage 6, built]
              → SQS gamelens-collect + dead-letter queue → collector Lambda (max. 2)      [stage 5, built]
                   → Steam API: monthly counts + a sample stratified by month → S3 snapshot
              → SQS gamelens-analyze + dead-letter queue → analyzer Lambda (max. 2)      [stage 5, built]
                   → embeddings (Bedrock, Cohere Embed v4) + themes (DeepSeek) → report on the site bucket
-             → Aurora Serverless v2 (PostgreSQL + pgvector): jobs, report cache          [stage 6]
+             → Aurora Serverless v2 (PostgreSQL + pgvector, Data API, pauses): catalog, jobs, caps, embeddings [stage 6, built]
 ```
 
 The original per-month planner and "last chunk completed" step were dropped in stage 5: a sample of one game fits in one Lambda (D-040).
@@ -112,8 +113,8 @@ Each stage ends with something that can be demonstrated.
 | 3 | AWS account with MFA and a budget alert. Filter, embeddings and themes for 1 game, running locally: embeddings on Bedrock, themes from an LLM API (DeepSeek) | Permissions (IAM), embeddings, clustering, LLM, evaluation |
 | 4 | Site and report published (**first online demo**) | S3, CloudFront, CDK |
 | 5 | Collection and analysis through queues and Lambdas, triggered on demand for any game (sample-only collection) | SQS, dead-letter queue, idempotency, retries, maximum concurrency |
-| 6 | API, Aurora and pgvector; report cache per game, "analysis in progress" state | API Gateway, serverless database, indexes |
-| 7 | Any game on demand with daily spend and abuse caps, metrics dashboard, AI evaluation in CI, README with the diagram | Observability, cost |
+| 6 | Public requests from the site: API, Aurora and pgvector, search over the Steam catalog, "analysis in progress" state, daily and monthly caps (brought forward from stage 7, D-043) | API Gateway, serverless database, indexes |
+| 7 | Daily spend cap, metrics dashboard, AI evaluation in CI, README with the diagram | Observability, cost |
 
 ## 9. Future phase (after stage 7, do not start earlier)
 

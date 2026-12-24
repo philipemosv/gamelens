@@ -6,6 +6,8 @@ using Amazon.CDK.AWS.Lambda;
 using Amazon.CDK.AWS.Lambda.EventSources;
 using Amazon.CDK.AWS.Logs;
 using Amazon.CDK.AWS.S3;
+using Amazon.CDK.AWS.Scheduler;
+using Amazon.CDK.AWS.Scheduler.Targets;
 using Amazon.CDK.AWS.SNS;
 using Amazon.CDK.AWS.SNS.Subscriptions;
 using Amazon.CDK.AWS.SQS;
@@ -18,6 +20,8 @@ public sealed class PipelineStackProps : StackProps
 {
     public required IBucket SiteBucket { get; init; }
 
+    public required DatabaseAccess Database { get; init; }
+
     /// <summary>Folder with the published functions (becomes the zip).</summary>
     public required string FunctionsAsset { get; init; }
 
@@ -28,7 +32,8 @@ public sealed class PipelineStackProps : StackProps
 /// <summary>
 /// On-demand analysis (D-040): request → queue "collect" → Lambda Collector (Steam, free) →
 /// queue "analyze" → Lambda Analyzer (Bedrock + DeepSeek, paid) → report on the site.
-/// Each queue has a dead-letter queue and an alarm on it.
+/// Each queue has a dead-letter queue and an alarm on it. Both functions move the job in the
+/// database and publish its status file (D-043). A weekly function imports the Steam catalog.
 /// </summary>
 public sealed class PipelineStack : Stack
 {
@@ -58,24 +63,28 @@ public sealed class PipelineStack : Stack
         }
 
         // Visibility timeout = 6 × function timeout (AWS guidance): room for retries if the function is throttled.
-        var collect = QueueWithDeadLetter(PipelineSettings.CollectQueueName, Duration.Minutes(10), maxReceiveCount: 5, alerts);
-        // 3, not the recommended 5: every analysis attempt may pay for uncached calls.
-        var analyze = QueueWithDeadLetter(PipelineSettings.AnalyzeQueueName, Duration.Minutes(15), maxReceiveCount: 3, alerts);
+        var collect = QueueWithDeadLetter(PipelineSettings.CollectQueueName, Duration.Minutes(10), PipelineSettings.CollectMaxReceiveCount, alerts);
+        var analyze = QueueWithDeadLetter(PipelineSettings.AnalyzeQueueName, Duration.Minutes(15), PipelineSettings.AnalyzeMaxReceiveCount, alerts);
 
         var code = Code.FromAsset(props.FunctionsAsset);
-        var collector = NewFunction("Collector", PipelineSettings.CollectQueueName, "CollectFunction", code, memoryMb: 512, Duration.Minutes(10),
+        var collector = LambdaFunctions.New(this, "Collector", PipelineSettings.CollectQueueName, "CollectFunction", code, 512, Duration.Minutes(10),
             new Dictionary<string, string>
             {
                 ["GAMELENS_DATA_BUCKET"] = data.BucketName,
+                ["GAMELENS_SITE_BUCKET"] = props.SiteBucket.BucketName,
                 ["GAMELENS_ANALYZE_QUEUE_URL"] = analyze.QueueUrl,
-            });
-        var analyzer = NewFunction("Analyzer", PipelineSettings.AnalyzeQueueName, "AnalyzeFunction", code, memoryMb: 1024, Duration.Minutes(15),
+                ["GAMELENS_MAX_RECEIVE_COUNT"] = PipelineSettings.CollectMaxReceiveCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            }, $"GameLens collector (queue {PipelineSettings.CollectQueueName})");
+        var analyzer = LambdaFunctions.New(this, "Analyzer", PipelineSettings.AnalyzeQueueName, "AnalyzeFunction", code, 1024, Duration.Minutes(15),
             new Dictionary<string, string>
             {
                 ["GAMELENS_DATA_BUCKET"] = data.BucketName,
                 ["GAMELENS_SITE_BUCKET"] = props.SiteBucket.BucketName,
                 ["GAMELENS_DEEPSEEK_KEY_PARAMETER"] = PipelineSettings.DeepSeekKeyParameter,
-            });
+                ["GAMELENS_MAX_RECEIVE_COUNT"] = PipelineSettings.AnalyzeMaxReceiveCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            }, $"GameLens analyzer (queue {PipelineSettings.AnalyzeQueueName})");
+        LambdaFunctions.AddDatabase(collector, props.Database);
+        LambdaFunctions.AddDatabase(analyzer, props.Database);
 
         // Maximum concurrency on the event source (not reserved concurrency, which makes Lambda
         // throttle and can drop messages): at most 2 instances of each function read their queue.
@@ -90,7 +99,9 @@ public sealed class PipelineStack : Stack
         }
 
         // Least privilege. ListBucket makes a missing key a 404 instead of a 403.
+        var status = props.SiteBucket.ArnForObjects("data/status/*");
         Allow(collector, ["s3:ListBucket"], data.BucketArn);
+        Allow(collector, ["s3:PutObject"], status);
         Allow(collector, ["s3:GetObject", "s3:PutObject"], data.ArnForObjects("snapshots/*"));
         Allow(collector, ["s3:PutObject"], data.ArnForObjects("status/*"));
         analyze.GrantSendMessages(collector);
@@ -101,14 +112,12 @@ public sealed class PipelineStack : Stack
         Allow(analyzer, ["s3:PutObject"], data.ArnForObjects("status/*"));
         Allow(analyzer, ["s3:ListBucket"], props.SiteBucket.BucketArn);
         Allow(analyzer, ["s3:GetObject", "s3:PutObject"], props.SiteBucket.ArnForObjects("data/reports/*"), props.SiteBucket.ArnForObjects("data/games.json"));
+        Allow(analyzer, ["s3:PutObject"], status);
         Allow(analyzer, ["bedrock:InvokeModel"], PipelineSettings.EmbeddingModelArn);
         // The AWS-managed key aws/ssm decrypts for any principal of the account through SSM: no kms grant needed.
-        Allow(analyzer, ["ssm:GetParameter"], Arn.Format(new ArnComponents
-        {
-            Service = "ssm",
-            Resource = "parameter",
-            ResourceName = PipelineSettings.DeepSeekKeyParameter.TrimStart('/'),
-        }, this));
+        Allow(analyzer, ["ssm:GetParameter"], Parameter(PipelineSettings.DeepSeekKeyParameter));
+
+        var importer = CatalogImporter(code, props);
 
         // Terminal failures (cost cap, refused key, no reviews) are acknowledged, so they never reach
         // a dead-letter queue: every Error log line also counts here and raises the same alert.
@@ -119,7 +128,7 @@ public sealed class PipelineStack : Stack
             Statistic = "Sum",
             Period = Duration.Minutes(5),
         });
-        foreach (var function in new[] { collector, analyzer })
+        foreach (var function in new[] { collector, analyzer, importer })
         {
             new MetricFilter(this, function.Node.Id + "Errors", new MetricFilterProps
             {
@@ -142,6 +151,40 @@ public sealed class PipelineStack : Stack
             TreatMissingData = TreatMissingData.NOT_BREACHING,
         });
         errorAlarm.AddAlarmAction(new SnsAction(alerts));
+
+        // A crash of the importer (an unhandled exception) is not a JSON log line: count invocations that failed.
+        var importFailed = new Alarm(this, "CatalogImportFailedAlarm", new AlarmProps
+        {
+            AlarmName = "gamelens-catalog-import-failed",
+            AlarmDescription = "The weekly Steam catalog import failed. Search keeps the previous catalog. See /aws/lambda/" + PipelineSettings.ImporterName,
+            Metric = importer.MetricErrors(new MetricOptions { Period = Duration.Hours(1), Statistic = "Sum" }),
+            Threshold = 1,
+            ComparisonOperator = ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+            EvaluationPeriods = 1,
+            TreatMissingData = TreatMissingData.NOT_BREACHING,
+        });
+        importFailed.AddAlarmAction(new SnsAction(alerts));
+
+        // The cost risk of a scale-to-zero database is one that never pauses (D-043). The metric
+        // reads 0 while paused: a minimum above 0 for hours means something keeps it awake.
+        var awake = new Alarm(this, "DatabaseAwakeAlarm", new AlarmProps
+        {
+            AlarmName = "gamelens-database-awake",
+            AlarmDescription = $"The database has not paused for {DataSettings.AwakeAlarmHours} hours: something keeps calling it. It costs about US$ 0.12 per ACU-hour.",
+            Metric = new Metric(new MetricProps
+            {
+                Namespace = "AWS/RDS",
+                MetricName = "ServerlessDatabaseCapacity",
+                DimensionsMap = new Dictionary<string, string> { ["DBClusterIdentifier"] = DataSettings.ClusterIdentifier },
+                Statistic = "Minimum",
+                Period = Duration.Hours(1),
+            }),
+            Threshold = 0,
+            ComparisonOperator = ComparisonOperator.GREATER_THAN_THRESHOLD,
+            EvaluationPeriods = DataSettings.AwakeAlarmHours,
+            TreatMissingData = TreatMissingData.NOT_BREACHING,
+        });
+        awake.AddAlarmAction(new SnsAction(alerts));
 
         new CfnOutput(this, "CollectQueueUrl", new CfnOutputProps { Value = collect.QueueUrl });
         new CfnOutput(this, "DataBucketName", new CfnOutputProps { Value = data.BucketName });
@@ -177,32 +220,43 @@ public sealed class PipelineStack : Stack
         });
     }
 
-    private Function NewFunction(string id, string name, string handlerClass, Code code, int memoryMb, Duration timeout, Dictionary<string, string> environment)
+    /// <summary>
+    /// Weekly: Steam catalog → database (validation and names for the API) and search shards on
+    /// the site. Monday 06:00 UTC, through EventBridge Scheduler (14 million invocations a month
+    /// free). Async invocation: one retry by Lambda, then the failure alarm.
+    /// </summary>
+    private Function CatalogImporter(Code code, PipelineStackProps props)
     {
-        var logs = new LogGroup(this, id + "Logs", new LogGroupProps
+        var importer = LambdaFunctions.New(this, "Importer", PipelineSettings.ImporterName, "ImportCatalogFunction", code, 1024, Duration.Minutes(10),
+            new Dictionary<string, string>
+            {
+                ["GAMELENS_SITE_BUCKET"] = props.SiteBucket.BucketName,
+                ["GAMELENS_STEAM_KEY_PARAMETER"] = PipelineSettings.SteamKeyParameter,
+            }, "GameLens weekly Steam catalog import");
+        importer.ConfigureAsyncInvoke(new EventInvokeConfigOptions { RetryAttempts = 1, MaxEventAge = Duration.Hours(1) });
+        LambdaFunctions.AddDatabase(importer, props.Database);
+        Allow(importer, ["ssm:GetParameter"], Parameter(PipelineSettings.SteamKeyParameter));
+        Allow(importer, ["s3:ListBucket"], props.SiteBucket.BucketArn);
+        Allow(importer, ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], props.SiteBucket.ArnForObjects("data/catalog/*"));
+
+        new Schedule(this, "CatalogSchedule", new ScheduleProps
         {
-            LogGroupName = "/aws/lambda/" + name,
-            // The default is "never expire": logs would be stored (and billed) forever.
-            Retention = RetentionDays.TWO_WEEKS,
-            RemovalPolicy = RemovalPolicy.DESTROY,
+            ScheduleName = "gamelens-catalog-weekly",
+            Description = "Weekly import of the Steam catalog (search suggestions)",
+            Schedule = Amazon.CDK.AWS.Scheduler.ScheduleExpression.Cron(new CronOptionsWithTimezone { WeekDay = "MON", Hour = "6", Minute = "0" }),
+            Target = new LambdaInvoke(importer, new ScheduleTargetBaseProps { RetryAttempts = 0 }),
         });
-        return new Function(this, id, new FunctionProps
-        {
-            FunctionName = name,
-            Runtime = Runtime.DOTNET_10,
-            Architecture = Architecture.ARM_64,
-            Handler = $"GameLens.Functions::GameLens.Functions.{handlerClass}::HandleAsync",
-            Code = code,
-            MemorySize = memoryMb,
-            Timeout = timeout,
-            Environment = environment,
-            LogGroup = logs,
-            Description = $"GameLens {id.ToLowerInvariant()} (queue {name})",
-        });
+        return importer;
     }
 
-    private static void Allow(Function function, string[] actions, params string[] resources) =>
-        function.AddToRolePolicy(new PolicyStatement(new PolicyStatementProps { Actions = actions, Resources = resources }));
+    private string Parameter(string name) => Arn.Format(new ArnComponents
+    {
+        Service = "ssm",
+        Resource = "parameter",
+        ResourceName = name.TrimStart('/'),
+    }, this);
+
+    private static void Allow(Function function, string[] actions, params string[] resources) => LambdaFunctions.Allow(function, actions, resources);
 
     private static string Id(string queueName) =>
         string.Concat(queueName.Split('-').Select(part => char.ToUpperInvariant(part[0]) + part[1..]));

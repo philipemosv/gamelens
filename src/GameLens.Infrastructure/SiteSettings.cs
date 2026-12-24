@@ -16,6 +16,16 @@ internal static class SiteSettings
     /// </summary>
     public const string AccountId = "991265480335";
 
+    /// <summary>Steam's CDN for store images: origin of /store_item_assets/* (live-checked, undocumented; D-043).</summary>
+    public const string SteamCdnHost = "shared.akamai.steamstatic.com";
+
+    /// <summary>Requests per second and burst for the whole API (all visitors together).</summary>
+    public const double ApiRatePerSecond = 1;
+
+    public const double ApiBurst = 5;
+
+    public const int ApiReservedConcurrency = 5;
+
     public const string GitHubOidcHost = "token.actions.githubusercontent.com";
 
     public const string GitHubAudience = "sts.amazonaws.com";

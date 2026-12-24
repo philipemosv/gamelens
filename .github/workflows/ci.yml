@@ -42,6 +42,13 @@ jobs:
       - name: Test
         run: dotnet test --no-build --configuration Release
 
+      # The one place tests touch something real: a throwaway PostgreSQL + pgvector in Docker
+      # (Testcontainers), to check the SQL itself: caps, one job per game, races (D-043).
+      - name: Database integration tests
+        env:
+          GAMELENS_DB_TESTS: "1"
+        run: dotnet test --no-build --configuration Release --project tests/GameLens.Database.Tests
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 15

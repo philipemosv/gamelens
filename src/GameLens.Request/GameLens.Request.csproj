@@ -13,6 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\GameLens.Database\GameLens.Database.csproj" />
     <ProjectReference Include="..\GameLens.Pipeline\GameLens.Pipeline.csproj" />
   </ItemGroup>
 

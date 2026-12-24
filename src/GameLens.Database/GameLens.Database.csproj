@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- PostgreSQL (Aurora Serverless v2) through the RDS Data API: HTTPS calls signed with IAM, no
+       VPC or connection pool in the functions (D-043). -->
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.RDSDataService" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameLens.Analysis\GameLens.Analysis.csproj" />
+    <ProjectReference Include="..\GameLens.Pipeline\GameLens.Pipeline.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations\**\*.sql" LogicalName="migrations/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GameLens.Database.Tests" />
+  </ItemGroup>
+
+</Project>

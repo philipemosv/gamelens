@@ -1,7 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { GameIndexEntry } from '../data/contract';
-import { GameSearch, filterGames } from './game-search';
+import { CatalogGame } from '../data/catalog';
+import { GameDataService } from '../data/game-data.service';
+import { GameSearch, Suggestion, filterGames, mergeSuggestions } from './game-search';
 
 const games: GameIndexEntry[] = [
   {
@@ -38,10 +40,36 @@ describe('filterGames', () => {
   });
 });
 
+describe('mergeSuggestions', () => {
+  const catalog: CatalogGame[] = [
+    { appId: 1145360, name: 'Hades' },
+    { appId: 1145350, name: 'Hades II' },
+    { appId: 9, name: 'Shadows of Hades' },
+    { appId: 10, name: 'Hadean Lands' },
+  ];
+
+  it('lists games with a report first, then catalog matches without duplicates, best first', () => {
+    const merged = mergeSuggestions(filterGames(games, 'hades'), catalog, 'hades');
+
+    expect(merged.map((g) => [g.name, g.totalReviews])).toEqual([
+      ['Hades', 155545],
+      ['Hades II', null],
+      ['Shadows of Hades', null],
+    ]);
+  });
+
+  it('keeps at most eight suggestions', () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ appId: i + 1, name: `Hades clone ${i}` }));
+
+    expect(mergeSuggestions([], many, 'hades').length).toBe(8);
+  });
+});
+
 describe('GameSearch', () => {
   let fixture: ComponentFixture<GameSearch>;
   let input: HTMLInputElement;
-  let chosen: GameIndexEntry[];
+  let chosen: Suggestion[];
+  let shards: string[];
 
   const options = () =>
     Array.from(
@@ -58,6 +86,21 @@ describe('GameSearch', () => {
   };
 
   beforeEach(async () => {
+    shards = [];
+    const fake: Partial<GameDataService> = {
+      getCatalogShard: (key: string) => {
+        shards.push(key);
+        return Promise.resolve(
+          key === 'cel'
+            ? [
+                { appId: 504230, name: 'Celeste' },
+                { appId: 7, name: 'Celestial Command' },
+              ]
+            : [],
+        );
+      },
+    };
+    TestBed.configureTestingModule({ providers: [{ provide: GameDataService, useValue: fake }] });
     fixture = TestBed.createComponent(GameSearch);
     fixture.componentRef.setInput('games', games);
     chosen = [];
@@ -120,6 +163,8 @@ describe('GameSearch', () => {
 
   it('announces how many games match', async () => {
     await type('zelda');
+    await new Promise((r) => setTimeout(r, GameSearch.DEBOUNCE_MS + 10));
+    await fixture.whenStable();
 
     expect((fixture.nativeElement as HTMLElement).querySelector('[aria-live]')?.textContent).toBe(
       'No game matches.',
@@ -136,7 +181,37 @@ describe('GameSearch', () => {
 
   it('says when nothing matches', async () => {
     await type('zelda');
+    await new Promise((r) => setTimeout(r, GameSearch.DEBOUNCE_MS + 10));
+    await fixture.whenStable();
 
     expect(options()[0].textContent).toContain('No game matches "zelda"');
+  });
+
+  it('searches the Steam catalog from three letters, with thumbnails and "No report yet"', async () => {
+    await type('ce');
+    expect(shards).toEqual([]);
+
+    await type('cele');
+    await new Promise((r) => setTimeout(r, GameSearch.DEBOUNCE_MS + 10));
+    await fixture.whenStable();
+
+    expect(shards).toEqual(['cel']);
+    expect(options().map((o) => o.querySelector('.name')?.textContent)).toEqual([
+      'Celeste',
+      'Celestial Command',
+    ]);
+    expect(options()[0].textContent).toContain('No report yet');
+    const img = options()[0].querySelector('img')!;
+    expect(img.getAttribute('src')).toBe('/store_item_assets/steam/apps/504230/capsule_231x87.jpg');
+    expect(img.getAttribute('alt')).toBe('');
+  });
+
+  it('downloads only the shard of the last query when typing fast', async () => {
+    await type('cel');
+    await type('celes');
+    await type('zel');
+    await new Promise((r) => setTimeout(r, GameSearch.DEBOUNCE_MS + 10));
+
+    expect(shards).toEqual(['zel']);
   });
 });

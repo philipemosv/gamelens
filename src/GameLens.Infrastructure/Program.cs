@@ -4,7 +4,8 @@ using GameLens.Infrastructure;
 
 // Deployed by the owner with short-lived admin credentials (README, "Infrastructure"):
 // dotnet publish src/GameLens.Functions -c Release -r linux-arm64 -o artifacts/functions
-// npx aws-cdk@2.1152.0 deploy GameLensGitHubOidc GameLensSite GameLensPipeline [-c alertEmail=...]
+// npx aws-cdk@2.1152.0 deploy GameLensGitHubOidc GameLensData GameLensSite GameLensPipeline [-c alertEmail=...]
+// dotnet run --project src/GameLens.Migrate   (after the first deploy of GameLensData and after new migrations)
 var current = System.Environment.GetEnvironmentVariable("CDK_DEFAULT_ACCOUNT");
 if (current is not null && current != SiteSettings.AccountId)
 {
@@ -24,8 +25,7 @@ var env = new Amazon.CDK.Environment
 };
 
 var oidc = new GitHubOidcStack(app, "GameLensGitHubOidc", new StackProps { Env = env, Description = "GitHub Actions OIDC provider (shared)" });
-var site = new SiteStack(app, "GameLensSite", new StackProps { Env = env, Description = "GameLens public site: S3 + CloudFront" });
-site.AddStackDependency(oidc);
+var data = new DataStack(app, "GameLensData", new StackProps { Env = env, Description = "GameLens database: Aurora Serverless v2 PostgreSQL (Data API)" });
 
 // cdk.json runs this program from src/GameLens.Infrastructure.
 var functions = Path.GetFullPath(Path.Combine("..", "..", PipelineSettings.FunctionsPublishDirectory));
@@ -37,11 +37,21 @@ if (!File.Exists(Path.Combine(functions, "GameLens.Functions.dll")))
     return 1;
 }
 
+var site = new SiteStack(app, "GameLensSite", new SiteStackProps
+{
+    Env = env,
+    Description = "GameLens public site: S3 + CloudFront, and the API behind it",
+    Database = data.Access,
+    FunctionsAsset = functions,
+});
+site.AddStackDependency(oidc);
+
 _ = new PipelineStack(app, "GameLensPipeline", new PipelineStackProps
 {
     Env = env,
     Description = "GameLens on-demand analysis: SQS + Lambda",
     SiteBucket = site.Bucket,
+    Database = data.Access,
     FunctionsAsset = functions,
     AlertEmail = app.Node.TryGetContext("alertEmail") as string,
 });
