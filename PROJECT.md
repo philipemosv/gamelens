@@ -50,7 +50,7 @@ Clean look, light background, one accent color (#2447D8), text #111827 and #4B55
 
 1. **Search:** title "What do players think?", one line of explanation and a single text field.
 2. **Typing:** suggestions appear below the field, with the game's Steam thumbnail, its name and total reviews, or "No report yet" for any other Steam game (from 3 letters on; games with a report first, then the closest names).
-3. **Report:** for a game without a report, a button "Analyze this game" and then the progress (waiting, reading reviews, finding themes) until the report appears. Otherwise: game name, total and percentage of positive reviews, two columns ("Complaints" and "Praise") with three themes each, and a notice when the report is still partial. Below, a **chart of the positive percentage over time**, per month, to see whether the game launched badly and improved.
+3. **Report:** for a game without a report, a button "Analyze this game" and then the progress (waiting, reading reviews, finding themes) until the report appears. Otherwise: game name, total and percentage of positive reviews, two columns ("In negative reviews" and "In positive reviews", D-045) with three themes each, and a notice when the report is still partial. Below, a **chart of the positive percentage over time**, per month, to see whether the game launched badly and improved.
 4. Footer: "Public Steam data. Not affiliated with Valve."
 
 Initial games: Elden Ring, Hollow Knight, Sekiro, Hades, Dead Cells, Lies of P (about 2.7 million reviews in total; start with English reviews only).

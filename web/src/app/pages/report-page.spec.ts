@@ -62,12 +62,15 @@ describe('ReportPage', () => {
     expect(page.textContent).not.toContain('Update it');
   });
 
-  it('shows three complaints and three praise themes when analysed', async () => {
+  it('shows three themes of negative and of positive reviews when analysed', async () => {
     const page = el(
       await render('814380', { findReport: () => Promise.resolve(fresh(withThemes)) }),
     );
 
     expect(page.querySelector('.notice')).toBeNull();
+    expect(
+      Array.from(page.querySelectorAll('app-theme-columns h2')).map((h) => h.textContent),
+    ).toEqual(['In negative reviews', 'In positive reviews']);
     expect(Array.from(page.querySelectorAll('section h3')).map((h) => h.textContent)).toEqual([
       'Difficulty spikes',
       'Camera in tight spaces',
