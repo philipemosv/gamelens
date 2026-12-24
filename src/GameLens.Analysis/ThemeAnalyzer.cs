@@ -468,7 +468,13 @@ public sealed partial class ThemeAnalyzer(
             await cache.SaveGroupingAsync(key, grouping, cancellationToken).ConfigureAwait(false);
         }
 
-        return (grouping, calls);
+        var (settled, replaced) = ThemeGroupingValidator.Settle(grouping, request);
+        foreach (var problem in replaced)
+        {
+            LogGroupTextReplaced(request.Polarity, problem);
+        }
+
+        return (settled, calls);
     }
 
     /// <summary>New (uncached) theme calls allowed in one run. Per run, not per analyzer, so the analyzer stays reusable.</summary>
@@ -515,6 +521,9 @@ public sealed partial class ThemeAnalyzer(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Polarity} merged {Names} into \"{Title}\" ({Size} reviews)")]
     private partial void LogMerged(Polarity polarity, string names, string title, int size);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Polarity} merged text rejected, the largest theme's text is used instead: {Problem}")]
+    private partial void LogGroupTextReplaced(Polarity polarity, string problem);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Polarity} dropped as generic when grouped: {Names} ({Size} reviews)")]
     private partial void LogDropped(Polarity polarity, string names, int size);

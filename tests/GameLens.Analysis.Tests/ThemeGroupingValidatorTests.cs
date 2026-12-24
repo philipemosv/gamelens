@@ -43,24 +43,39 @@ public class ThemeGroupingValidatorTests
     }
 
     [Fact]
-    public void Validate_MergedGroupWithoutText_IsRejected()
+    public void Validate_BadMergedText_IsNotAStructuralError()
     {
-        var errors = ThemeGroupingValidator.Validate(Of(new([0, 1], true, null, null), Single(2)), Request);
-
-        Assert.Contains(errors, e => e.Contains("title is empty", StringComparison.Ordinal));
+        Assert.Empty(ThemeGroupingValidator.Validate(Of(new([0, 1], true, null, null), Single(2)), Request));
     }
 
     [Fact]
-    public void Validate_MergedTextCopyingAMemberReview_IsRejected()
+    public void Settle_MergedTextCopyingAMemberReview_TakesTheLargestMembersText()
     {
-        var grouping = Of(new([0, 1], true, "Punishing combat", "Bosses never stop attacking and there is no opening at all."), Single(2));
+        var grouping = Of(new([1, 0], true, "Punishing combat", "Bosses never stop attacking and there is no opening at all."), Single(2));
 
-        Assert.Contains(ThemeGroupingValidator.Validate(grouping, Request), e => e.Contains("copies", StringComparison.Ordinal));
+        var (settled, replaced) = ThemeGroupingValidator.Settle(grouping, Request);
+
+        Assert.Equal(("Parry timing", "Deflect windows feel inconsistent."), (settled.Groups[0].Title, settled.Groups[0].Summary));
+        Assert.Equal([1, 0], settled.Groups[0].Members);
+        Assert.Contains("\"bosses never stop attacking and there is no opening at all\"", Assert.Single(replaced), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Validate_DroppedGroup_NeedsNoText()
+    public void Settle_MergedGroupWithoutText_TakesTheLargestMembersText()
     {
-        Assert.Empty(ThemeGroupingValidator.Validate(Of(new([0, 1], false, null, null), Single(2)), Request));
+        var (settled, _) = ThemeGroupingValidator.Settle(Of(new([0, 1], true, null, null), Single(2)), Request);
+
+        Assert.Equal("Parry timing", settled.Groups[0].Title);
+    }
+
+    [Fact]
+    public void Settle_GoodTextAndDroppedGroups_AreKept()
+    {
+        var grouping = Of(new([0, 1], true, "Punishing combat", "Parries and bosses feel unfair."), new([2], false, null, null));
+
+        var (settled, replaced) = ThemeGroupingValidator.Settle(grouping, Request);
+
+        Assert.Equal(grouping.Groups, settled.Groups);
+        Assert.Empty(replaced);
     }
 }

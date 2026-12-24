@@ -118,6 +118,34 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_MergedTextBreakingTheRules_UsesTheLargestThemesText_AndStillMerges()
+    {
+        _writer.Merge = [1, 2];
+        _writer.MergedTitle = "";
+
+        var result = await RunAsync();
+
+        Assert.Equal(["Topic 1", "Topic 3"], result.Complaints.Select(t => t.Title));   // topic 1 is the larger (30)
+        // Shares come from classifying reviews against the published text (D-036), so the share
+        // matches what the title says: topic 1 only, not the 30 + 20 of the merged group.
+        Assert.Equal([0.3, 0.1], result.Complaints.Select(t => t.Share));
+    }
+
+    [Fact]
+    public async Task Run_CachedGroupingWithBadMergedText_IsSettledAgain_WithoutANewCall()
+    {
+        _writer.Merge = [1, 2];
+        _writer.MergedTitle = "";
+        await RunAsync();
+        var groupingsBefore = _writer.GroupingCalls;
+
+        var result = await RunAsync();
+
+        Assert.Equal(groupingsBefore, _writer.GroupingCalls);
+        Assert.Equal(["Topic 1", "Topic 3"], result.Complaints.Select(t => t.Title));
+    }
+
+    [Fact]
     public async Task Run_ThemeDroppedWhenGrouped_IsNotPublishedButStaysInTheDenominator()
     {
         _writer.Drop = 1;
@@ -351,6 +379,9 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
         /// <summary>Topics put in one group with a new title.</summary>
         public int[]? Merge { get; set; }
 
+        /// <summary>Title of the merged group; empty breaks the theme text rules.</summary>
+        public string? MergedTitle { get; set; }
+
         /// <summary>Topic whose group is marked generic.</summary>
         public int? Drop { get; set; }
 
@@ -379,7 +410,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
             var merged = topics.Select((topic, i) => (topic, i)).Where(x => Merge?.Contains(x.topic) == true).Select(x => x.i).ToList();
             if (merged.Count > 1)
             {
-                groups.Add(new ThemeGroup(merged, true, $"Topics {string.Join(" and ", Merge!)}", "Players discuss these topics together."));
+                groups.Add(new ThemeGroup(merged, true, MergedTitle ?? $"Topics {string.Join(" and ", Merge!)}", "Players discuss these topics together."));
             }
 
             for (var i = 0; i < topics.Count; i++)

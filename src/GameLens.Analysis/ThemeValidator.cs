@@ -14,16 +14,22 @@ public static partial class ThemeValidator
     /// <summary>Longest run of consecutive words allowed in common with any input review.</summary>
     public const int MaxCopiedWords = 7;
 
-    public static IReadOnlyList<string> Validate(ThemeDraft draft, IReadOnlyList<string> reviews)
+    /// <param name="showCopiedWords">
+    /// Adds the copied words to the error, for a warning log only. Off by default: errors also end
+    /// up in exceptions and the job's detail in the database, which should not keep review text.
+    /// </param>
+    public static IReadOnlyList<string> Validate(ThemeDraft draft, IReadOnlyList<string> reviews, bool showCopiedWords = false)
     {
         var errors = new List<string>();
         Check(errors, "title", draft.Title, MaxTitleLength);
         Check(errors, "summary", draft.Summary, MaxSummaryLength);
 
-        var copied = LongestCommonRun(Words(draft.Title + " . " + draft.Summary), reviews.Select(Words));
+        var output = Words(draft.Title + " . " + draft.Summary);
+        var (copied, end) = LongestCommonRun(output, reviews.Select(Words));
         if (copied > MaxCopiedWords)
         {
-            errors.Add($"copies {copied} consecutive words from a review (max {MaxCopiedWords})");
+            var words = showCopiedWords ? $": \"{string.Join(' ', output[(end - copied)..end])}\"" : "";
+            errors.Add($"copies {copied} consecutive words from a review (max {MaxCopiedWords}){words}");
         }
 
         return errors;
@@ -58,10 +64,11 @@ public static partial class ThemeValidator
         [.. WordPattern().Matches(text.ToLowerInvariant().Replace("'", "", StringComparison.Ordinal).Replace("’", "", StringComparison.Ordinal).Replace("‘", "", StringComparison.Ordinal))
             .Select(m => m.Value)];
 
-    /// <summary>Longest run of consecutive words shared by the output and any review.</summary>
-    internal static int LongestCommonRun(string[] output, IEnumerable<string[]> reviews)
+    /// <summary>Longest run of consecutive words shared by the output and any review, and where it ends in the output (exclusive).</summary>
+    internal static (int Length, int End) LongestCommonRun(string[] output, IEnumerable<string[]> reviews)
     {
         var longest = 0;
+        var end = 0;
         foreach (var review in reviews)
         {
             // Classic dynamic programming over two word arrays; texts are short.
@@ -74,7 +81,11 @@ public static partial class ThemeValidator
                     if (output[i - 1] == review[j - 1])
                     {
                         current[j] = previous[j - 1] + 1;
-                        longest = Math.Max(longest, current[j]);
+                        if (current[j] > longest)
+                        {
+                            longest = current[j];
+                            end = i;
+                        }
                     }
                 }
 
@@ -82,7 +93,7 @@ public static partial class ThemeValidator
             }
         }
 
-        return longest;
+        return (longest, end);
     }
 
     // A scheme, www., any domain followed by a path (t.me/x, bit.ly/x), or a bare domain on a common TLD.
