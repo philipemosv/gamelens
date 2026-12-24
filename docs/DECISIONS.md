@@ -436,7 +436,7 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
   - The owner is counted but never refused, as with the count caps. Overshoot is bounded by the runs already started: 2 concurrent × the per-run cap (US$ 1).
   - The architect's "skip the check for a fully cached run" was dropped: the plan's estimate always counts naming and classifier calls, so it is never 0. A run whose themes are already computed only publishes and never reaches the check.
 - **In practice** the count cap binds first: at about US$ 0.05 to 0.10 per analysis (D-040), 10 a day cost about US$ 1. The spend cap guards against anomalies.
-- **Deploy without downtime:** version 2 of `request_analysis` (9 arguments) is a new function next to version 1 (7 arguments). The argument counts differ, so calls are never ambiguous. Order: apply the migration, deploy, then drop version 1 in a later migration.
+- **Deploy without downtime:** version 2 of `request_analysis` (9 arguments) is a new function next to version 1 (7 arguments). The argument counts differ, so calls are never ambiguous. Order: apply the migration, deploy, then drop version 1 in a later migration (0003, applied by the owner after this deploy and its merge). After 0003, an API from before D-048 can no longer be redeployed.
 - **Known limits:** embedding tokens are estimates; the cost of a timed-out call is a worst case; an entry still pending when a container is recycled is lost (logged as an error with its amount). Reconcile with the bill in stage 7b.
 - **Fixes from the pre-PR review (`reviewer`):** a DeepSeek request cut by the deadline was not charged; a pending entry was retried under the current request's id; the margin forgot the 15 s embedding flush and bounded each entry instead of the whole flush; prices are now validated above 0 (a zero price would turn the cap off).
 - **Rejected:**
@@ -444,3 +444,8 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
   - one write per paid call (about 60 a run; makes the paid clients depend on the database);
   - checking only at request time (a burst of 10 requests would all pass before any spend is recorded, found by the `architect`);
   - real peak and off-peak prices (more rules; tokens are kept, so it can come later).
+
+### AI mistakes and fixes (stage 7)
+- **A stage 6 smoke-test message was left in the collect queue.** To check that a malformed message goes to the dead-letter queue, the AI sent "this is not a request" on 2026-12-23 and did not delete it afterwards, so the `collect-dlq` alarm stayed in ALARM for a day with nothing really broken. Found while checking the alarms before stage 7; the message was deleted and the queue is empty. Rule: a smoke test that writes to a live queue or table removes what it wrote in the same step.
+- **The `architect`'s 7a design dropped version 1 of `request_analysis` in the same migration** that created version 2, which would have broken requests between the migration and the deploy, whatever the order. Caught while writing the deploy steps; the two versions coexist, and version 1 is dropped after the deploy (0003).
+- **Spend left out requests cut by the deadline, and a pending entry could be retried under another request's id.** Both caught by the `reviewer` before the PR (see D-048).

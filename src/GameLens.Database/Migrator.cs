@@ -11,8 +11,10 @@ public sealed record Migration(string Version, IReadOnlyList<(string File, strin
 /// <summary>
 /// Versioned migrations (like EF Core migrations or a DACPAC, but plain SQL files): Migrations/
 /// NNNN_name/NN_step.sql, embedded in this assembly. Applied by the owner after deploying the
-/// database stack (README). Only additive changes, and every statement is safe to run twice
-/// (IF NOT EXISTS, CREATE OR REPLACE): a run cut in the middle is simply run again.
+/// database stack (README). Additive changes, except dropping what no deployed code calls any
+/// more, in a migration applied after that deploy (0003, D-048): an older API may not run on the
+/// current schema. Every statement is safe to run twice (IF NOT EXISTS, CREATE OR REPLACE,
+/// DROP ... IF EXISTS): a run cut in the middle is simply run again.
 /// </summary>
 public sealed partial class Migrator(IDataApi db, ILogger<Migrator> logger)
 {
