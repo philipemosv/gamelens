@@ -233,6 +233,7 @@ internal sealed record GroupJson(
 [JsonSerializable(typeof(LabelsJson))]
 [JsonSerializable(typeof(MissedJson))]
 [JsonSerializable(typeof(List<JudgeThemeJson>))]
+[JsonSerializable(typeof(List<NumberedReviewJson>))]
 [JsonSerializable(typeof(GroupingJson))]
 [JsonSerializable(typeof(List<GroupingThemeJson>))]
 [JsonSerializable(typeof(ChatResponse))]
