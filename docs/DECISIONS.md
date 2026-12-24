@@ -540,3 +540,23 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
   - an empty key read as inconclusive;
   - the run logic was in the console app with no tests. It is now `EvalRunner` in `GameLens.Analysis`, tested with fakes for each exit code.
 - **Rejected:** replaying recorded answers (tests the code, not the model); one fixed threshold for every game (Dota 2's broad complaints and Sekiro's focused ones differ); writing reports to `docs/eval` from CI (needs write permission); a required check (a DeepSeek outage would block every merge).
+
+### D-053: A grouping never ends with fewer candidates than published themes
+- **Seen in the first CI evaluation (Sekiro praise, 2026-12-24):** naming found 10 specific clusters, all about combat and difficulty ("Satisfying parry-based combat", "Praise for difficulty and mastery", "Steep combat learning curve", ...). Grouping merged all 10 into "Rewarding parry-based combat mastery", so one praise theme was published and the gate of D-052 failed (at least 2 themes).
+- **Decision (owner):** a deterministic floor, `ThemeGroupingValidator.Spread`, after `Repair` and before `Settle`:
+  - it acts only when the groups the grouping kept as specific hold at least `ThemesPerPolarity` (3) themes; generic groups are never touched, so a big merged group marked generic is not brought back;
+  - while there are fewer than 3 specific groups, the member with most reviews of the merged specific group with most reviews becomes a group of its own (ties: lowest index);
+  - a group that loses a member takes the text of its largest remaining member, not the merged text. Otherwise "Rewarding parry-based combat mastery" would sit next to "Satisfying parry-based combat", take every combat review at classification, and the theme moved out would fall under the 10-in-300 minimum: back to one theme;
+  - a move that would offer a title already offered (same words, case ignored) is skipped for the next largest member; a group with no such member stays as it is, and the grouping can then end with fewer groups;
+  - "largest member" breaks ties by lowest index, in `Spread` and in `Settle` alike;
+  - each move is logged as a warning, with indices only. The answer is cached as given and the floor runs again on every read, like D-050. No extra grouping call. When a game whose answers are cached is analysed again and the floor now acts, the candidate titles change, so that polarity's classifier calls are new (and paid), within the existing caps.
+- **It guarantees candidates, not published themes:** classification still drops a candidate chosen by fewer than 10 of 300 reviews. If 2 of 3 survive, the evaluation passes, and that is the honest result. Thresholds unchanged.
+- **Applies to every game in production:** where the model was right that players make only 2 points, the third candidate may be a near-duplicate; the classifier decides whether it is published. Published analyses stay as they are until the game is analysed again.
+- **Fixed before the PR (`reviewer`):** two clusters with the same title could have been split apart and both published; the rule "split the group with most reviews" and the member tie-break had no test that would fail without them.
+- **Calibration of D-052 waits for this change,** so the kappa minimums measure the new behaviour.
+- **Rejected (architect):**
+  - a prompt rule "return at least 3 groups" in the same change: it cannot be unit-tested, would push the model to split real duplicates in every game, and two changes at once would hide which one fixed it. It can be a separate change, measured alone by the evaluation;
+  - splitting the merged group back into singletons: undoes correct merges and splits the classifier's votes among near-duplicates;
+  - a minimum of 5 (`CandidatesPerPolarity`): would override the grouping in most games;
+  - splitting by embedding centroids: separates by meaning, but candidates carry no centroid today;
+  - lowering the gate to 1 theme: hides the problem.

@@ -160,4 +160,102 @@ public class ThemeGroupingValidatorTests
         Assert.Equal(grouping.Groups, settled.Groups);
         Assert.Empty(replaced);
     }
+
+    private static readonly ThemeGroupingRequest Five = new("Sekiro", Polarity.Positive,
+    [
+        new("Parry combat", "Deflecting attacks feels great.", 50, []),
+        new("Rewarding difficulty", "Beating hard bosses feels earned.", 40, []),
+        new("Learning curve", "Players improve step by step.", 30, []),
+        new("Prosthetic tools", "The arm tools add variety.", 20, []),
+        new("Great game", "Players love it.", 60, []),
+    ]);
+
+    [Fact]
+    public void Spread_FewerGroupsThanMinimum_MovesTheLargestMemberOfTheLargestMergedGroupOut()
+    {
+        var (spread, moves) = ThemeGroupingValidator.Spread(Of(new([0, 1, 2, 3], true, "Combat mastery", "All about combat."), new([4], false, null, null)), Five, 3);
+
+        Assert.Equal([[2, 3], [4], [0], [1]], spread.Groups.Select(g => g.Members.ToArray()));
+        Assert.Equal(2, moves.Count);
+    }
+
+    [Fact]
+    public void Spread_GroupThatLosesAMember_TakesItsLargestRemainingMembersText()
+    {
+        var (spread, _) = ThemeGroupingValidator.Spread(Of(new([0, 1, 2, 3], true, "Combat mastery", "All about combat."), new([4], false, null, null)), Five, 3);
+
+        Assert.Equal(("Learning curve", "Players improve step by step."), (spread.Groups[0].Title, spread.Groups[0].Summary));
+    }
+
+    [Fact]
+    public void Spread_FewerSpecificThemesThanMinimum_ChangesNothing()
+    {
+        var grouping = Of(new([0, 1], true, "Combat mastery", "All about combat."), new([2, 3, 4], false, null, null));
+
+        var (spread, moves) = ThemeGroupingValidator.Spread(grouping, Five, 3);
+
+        Assert.Same(grouping, spread);
+        Assert.Empty(moves);
+    }
+
+    [Fact]
+    public void Spread_GenericGroups_AreNeverSplit()
+    {
+        var (spread, _) = ThemeGroupingValidator.Spread(Of(new([0, 1], true, "Combat mastery", "All about combat."), Single(2), new([3, 4], false, null, null)), Five, 3);
+
+        Assert.Contains(spread.Groups, g => !g.Specific && g.Members.SequenceEqual([3, 4]));
+        Assert.Equal(3, spread.Groups.Count(g => g.Specific));
+    }
+
+    [Fact]
+    public void Spread_EnoughGroups_ChangesNothing()
+    {
+        var grouping = Of(new([0, 1], true, "Combat mastery", "All about combat."), Single(2), Single(3), new([4], false, null, null));
+
+        Assert.Same(grouping, ThemeGroupingValidator.Spread(grouping, Five, 3).Grouping);
+    }
+
+    [Fact]
+    public void Spread_Ties_BreakByLowestIndex()
+    {
+        var even = new ThemeGroupingRequest("Sekiro", Polarity.Positive, [.. Enumerable.Range(0, 4).Select(i => new CandidateTheme($"Theme {i}", "Summary.", 10, []))]);
+
+        var (spread, _) = ThemeGroupingValidator.Spread(Of(new([3, 2], true, "B", "B."), new([1, 0], true, "A", "A.")), even, 3);
+
+        Assert.Equal([0], spread.Groups[^1].Members);
+    }
+
+    [Fact]
+    public void Spread_SplitsTheMergedGroupWithMostReviews()
+    {
+        // [3, 1] covers 60 reviews, [0, 2] 80: the second one is split although it comes later.
+        var (spread, _) = ThemeGroupingValidator.Spread(Of(new([1, 3], true, "Hard", "Hard."), new([0, 2], true, "Combat", "Combat.")), Five, 3);
+
+        Assert.Equal([0], spread.Groups[^1].Members);
+        Assert.Equal([2], spread.Groups[1].Members);
+    }
+
+    [Fact]
+    public void Spread_GroupLeftWithOneMember_HasNoTextOfItsOwn()
+    {
+        var (spread, _) = ThemeGroupingValidator.Spread(Of(new([0, 1], true, "Combat mastery", "All about combat."), Single(2)), Five, 3);
+
+        Assert.Equal((null, null), (spread.Groups[0].Title, spread.Groups[0].Summary));
+    }
+
+    [Fact]
+    public void Spread_NeverOffersTheSameTitleTwice()
+    {
+        var twins = new ThemeGroupingRequest("Sekiro", Polarity.Positive,
+        [
+            new("Parry combat", "Deflecting feels great.", 50, []),
+            new("parry combat ", "Deflecting is satisfying.", 40, []),
+            new("Rewarding difficulty", "Hard bosses feel earned.", 30, []),
+        ]);
+
+        var (spread, _) = ThemeGroupingValidator.Spread(Of(new ThemeGroup([0, 1, 2], true, "Combat mastery", "All about combat.")), twins, 3);
+
+        Assert.Equal([[0, 1], [2]], spread.Groups.Select(g => g.Members.ToArray()));
+        Assert.Equal("Parry combat", spread.Groups[0].Title);
+    }
 }

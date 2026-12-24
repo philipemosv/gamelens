@@ -106,6 +106,81 @@ public static class ThemeGroupingValidator
     }
 
     /// <summary>
+    /// For a partition (after <see cref="Repair"/>): a grouping with fewer specific groups than
+    /// <paramref name="minGroups"/> while it has at least that many specific themes is split until
+    /// it has enough (D-053). Each step moves the member with most reviews of the merged specific
+    /// group with most reviews into a group of its own (ties: lowest index). A group that loses a
+    /// member takes the text of its largest remaining member: a merged title would still cover the
+    /// theme moved out and take its reviews at classification. A move that would publish a title
+    /// already offered (same words, case ignored) is skipped for the next largest member; a group
+    /// with no such member is left as it is, and the grouping may then end with fewer groups.
+    /// Generic groups are never touched. Deterministic, so it runs again on every read of the
+    /// cached answer, like the repair.
+    /// </summary>
+    public static (ThemeGrouping Grouping, IReadOnlyList<string> Moves) Spread(ThemeGrouping grouping, ThemeGroupingRequest request, int minGroups)
+    {
+        ArgumentNullException.ThrowIfNull(grouping);
+        ArgumentNullException.ThrowIfNull(request);
+        var groups = grouping.Groups.ToList();
+        var moves = new List<string>();
+        if (groups.Where(g => g.Specific).Sum(g => g.Members.Count) < minGroups)
+        {
+            return (grouping, moves);
+        }
+
+        int Size(int member) => request.Themes[member].Reviews;
+        string Shown(ThemeGroup g) => Normalize(g.Members.Count == 1 ? request.Themes[g.Members[0]].Title : g.Title ?? request.Themes[Largest(g.Members, request)].Title);
+        var stuck = new HashSet<int>();   // first member of each group that has no member worth moving
+        while (groups.Count(g => g.Specific) < minGroups)
+        {
+            var index = groups.Select((g, i) => (Group: g, Index: i))
+                .Where(x => x.Group.Specific && x.Group.Members.Count > 1 && !stuck.Contains(x.Group.Members.Min()))
+                .OrderByDescending(x => x.Group.Members.Sum(Size)).ThenBy(x => x.Group.Members.Min())
+                .Select(x => (int?)x.Index).FirstOrDefault();
+            if (index is not { } i)
+            {
+                break;
+            }
+
+            var group = groups[i];
+            var others = groups.Where((g, j) => j != i && g.Specific).Select(Shown).ToHashSet(StringComparer.Ordinal);
+            int? moved = null;
+            foreach (var member in group.Members.OrderByDescending(Size).ThenBy(m => m))
+            {
+                var title = Normalize(request.Themes[member].Title);
+                var restTitle = Normalize(request.Themes[Largest(group.Members.Where(m => m != member), request)].Title);
+                if (title != restTitle && !others.Contains(title) && !others.Contains(restTitle))
+                {
+                    moved = member;
+                    break;
+                }
+            }
+
+            if (moved is not { } m)
+            {
+                stuck.Add(group.Members.Min());
+                continue;
+            }
+
+            var rest = group.Members.Where(x => x != m).ToList();
+            var largest = request.Themes[Largest(rest, request)];
+            groups[i] = rest.Count == 1
+                ? new ThemeGroup(rest, true, null, null)
+                : new ThemeGroup(rest, true, largest.Title, largest.Summary);
+            groups.Add(new ThemeGroup([m], true, null, null));
+            moves.Add($"theme {m} moved out of a group of {rest.Count + 1}");
+        }
+
+        return (moves.Count == 0 ? grouping : grouping with { Groups = groups }, moves);
+    }
+
+    /// <summary>The member with most reviews; ties go to the lowest index (one rule for Spread and Settle).</summary>
+    private static int Largest(IEnumerable<int> members, ThemeGroupingRequest request) =>
+        members.OrderByDescending(m => request.Themes[m].Reviews).ThenBy(m => m).First();
+
+    private static string Normalize(string title) => title.Trim().ToUpperInvariant();
+
+    /// <summary>
     /// For a structurally valid grouping: a merged specific group whose title or summary breaks the
     /// theme text rules (missing, too long, a link, copied words) takes the text of its largest
     /// member, which already passed the same rules against its own reviews. The merged text is checked against the
@@ -133,7 +208,7 @@ public static class ThemeGroupingValidator
                 return group;
             }
 
-            var largest = request.Themes[group.Members.MaxBy(m => request.Themes[m].Reviews)];
+            var largest = request.Themes[Largest(group.Members, request)];
             replaced.Add($"group [{string.Join(",", group.Members)}]: {string.Join("; ", errors)}");
             return group with { Title = largest.Title, Summary = largest.Summary };
         }).ToList();

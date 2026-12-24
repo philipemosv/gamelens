@@ -509,7 +509,13 @@ public sealed partial class ThemeAnalyzer(
             LogGroupingRepaired(request.Polarity, string.Join("; ", repairs));
         }
 
-        grouping = repaired;
+        var (spread, moves) = ThemeGroupingValidator.Spread(repaired, request, options.ThemesPerPolarity);
+        if (moves.Count > 0)
+        {
+            LogGroupingSpread(request.Polarity, options.ThemesPerPolarity, string.Join("; ", moves));
+        }
+
+        grouping = spread;
         var (settled, replaced) = ThemeGroupingValidator.Settle(grouping, request, options.LogReviewExcerpts);
         foreach (var problem in replaced)
         {
@@ -566,6 +572,9 @@ public sealed partial class ThemeAnalyzer(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Polarity} grouping repaired (each theme kept once, missing ones on their own): {Problems}")]
     private partial void LogGroupingRepaired(Polarity polarity, string problems);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Polarity} grouping split to reach {Minimum} specific groups: {Moves}")]
+    private partial void LogGroupingSpread(Polarity polarity, int minimum, string moves);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Polarity} merged text rejected, the largest theme's text is used instead: {Problem}")]
     private partial void LogGroupTextReplaced(Polarity polarity, string problem);
