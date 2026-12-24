@@ -94,6 +94,7 @@ internal sealed class DeepSeekChat(HttpClient http, DeepSeekOptions options, Tim
                 {
                     // A 200 with an HTML page or a cut-off body: retry like any other bad answer.
                     ChargeUnknown(body);
+                    spend?.AddRejectedAnswer();
                     (reason, serviceFailed) = ("invalid response body", false);
                     continue;
                 }
@@ -106,6 +107,7 @@ internal sealed class DeepSeekChat(HttpClient http, DeepSeekOptions options, Tim
                     return value;
                 }
 
+                spend?.AddRejectedAnswer();
                 (reason, serviceFailed) = (problem, false);
             }
         }

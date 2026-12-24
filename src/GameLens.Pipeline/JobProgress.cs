@@ -19,20 +19,33 @@ public sealed record PublicStatus(
 /// <summary>"queued", "collecting"...: the same names as in the database.</summary>
 public sealed class LowerCaseJobState() : JsonStringEnumConverter<JobState>(JsonNamingPolicy.CamelCase);
 
-/// <summary>Moves a job in the database, then publishes its status file.</summary>
-public sealed partial class JobProgress(IJobStore jobs, IObjectStore site, TimeProvider time, ILogger<JobProgress> logger)
+/// <summary>
+/// Moves a job in the database, then publishes its status file. Also the one place where a job's
+/// outcome is counted (D-049): the database refuses a second move to ready or failed, so a
+/// redelivered message, a give-up after a failure, or a late duplicate never counts twice.
+/// </summary>
+public sealed partial class JobProgress(IJobStore jobs, IObjectStore site, TimeProvider time, ILogger<JobProgress> logger, IMetrics? metrics = null)
 {
     public const int StatusSchemaVersion = 1;
 
     /// <returns>False when the database refused the transition; the status file is then left as it is.</returns>
     public async Task<bool> MoveAsync(string requestId, uint appId, JobState to, string detail, CancellationToken cancellationToken)
     {
-        if (!await jobs.MoveAsync(requestId, to, detail, cancellationToken).ConfigureAwait(false))
+        if (await jobs.MoveAsync(requestId, to, detail, cancellationToken).ConfigureAwait(false) is not { } age)
         {
             // A job created by an older CLI, a late duplicate, or one expired meanwhile: the work
             // itself goes on (a report may still be published), only the job row is not touched.
             LogNotMoved(requestId, JobStates.Name(to));
             return false;
+        }
+
+        if (to == JobState.Ready)
+        {
+            metrics?.Emit([new(MetricNames.AnalysisWaitSeconds, age.TotalSeconds, MetricUnit.Seconds)], requestId, appId);
+        }
+        else if (to == JobState.Failed)
+        {
+            metrics?.Emit([new(MetricNames.JobsFailed, 1, MetricUnit.Count)], requestId, appId);
         }
 
         await PublishBestEffortAsync(requestId, appId, to, cancellationToken).ConfigureAwait(false);

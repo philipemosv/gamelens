@@ -4,6 +4,7 @@ using Amazon.Lambda.Serialization.SystemTextJson;
 using Amazon.Lambda.SQSEvents;
 
 using GameLens.Pipeline;
+using GameLens.Steam;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -33,7 +34,10 @@ public sealed class CollectFunction
                 ["RequestId"] = request.RequestId,
                 ["AppId"] = request.AppId,
             });
-            await runner.RunAsync(StageRunner.Collect, request.RequestId, request.AppId, token => job.HandleAsync(request, token), ct).ConfigureAwait(false);
+            var steam = services.GetRequiredService<SteamMetrics>();
+            await FunctionHost.CountSteamThrottlingAsync(() => steam.Throttled, services.GetRequiredService<IMetrics>(),
+                request.RequestId, request.AppId,
+                () => runner.RunAsync(StageRunner.Collect, request.RequestId, request.AppId, token => job.HandleAsync(request, token), ct)).ConfigureAwait(false);
         }, services.GetRequiredService<ILogger<CollectFunction>>(), FunctionHost.MaxReceiveCount, message =>
         {
             var request = Messages.ReadCollect(message.Body);

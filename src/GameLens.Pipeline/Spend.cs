@@ -41,6 +41,9 @@ public interface ISpendLedger
 /// </summary>
 public sealed partial class SpendRecorder(SpendMeter meter, ISpendLedger ledger, SpendCaps caps, ILogger<SpendRecorder> logger)
 {
+    /// <summary>What the meter measured since the container started (see <see cref="SpendMeter.Tally"/>).</summary>
+    public SpendTally Tally() => meter.Tally();
+
     /// <summary>Longest wait for one whole flush, every pending entry included: part of the deadline margin (D-048).</summary>
     public static readonly TimeSpan FlushTimeout = TimeSpan.FromSeconds(5);
 

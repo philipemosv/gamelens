@@ -22,12 +22,14 @@ public sealed class JobTests
     private readonly InMemoryObjectStore _data = new();
     private readonly FakeCollectSender _collect = new();
 
-    private JobProgress Progress() => new(_jobs, _site, _time, NullLogger<JobProgress>.Instance);
+    private readonly FakeMetrics _metrics = new();
+
+    private JobProgress Progress() => new(_jobs, _site, _time, NullLogger<JobProgress>.Instance, _metrics);
 
     private StageRunner Runner() => new(_data, StageRunner.IsKnownTerminal, _time, NullLogger<StageRunner>.Instance, Progress());
 
     private AnalysisRequests Requests() =>
-        new(_site, _jobs, Progress(), _collect, new RequestOptions(), _time, NullLogger<AnalysisRequests>.Instance, new SpendCaps());
+        new(_site, _jobs, Progress(), _collect, new RequestOptions(), _time, NullLogger<AnalysisRequests>.Instance, new SpendCaps(), _metrics);
 
     private PublicStatus? Status(uint appId) =>
         _site.Objects.TryGetValue(StorageKeys.SiteStatus(appId), out var o) ? JsonSerializer.Deserialize(o.Content, PipelineJson.Context.PublicStatus) : null;
@@ -136,8 +138,54 @@ public sealed class JobTests
             uint appId, string requestId, Requester requester, string? fallbackName, RequestLimits limits, CancellationToken cancellationToken) =>
             Task.FromResult(new AnalysisRequestResult(RequestOutcome.Existing, requestId, JobState.Queued, "Celeste"));
 
-        public Task<bool> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken) =>
+        public Task<TimeSpan?> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken) =>
             inner.MoveAsync(requestId, target, detail, cancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_AnalyzeSucceeds_CountsTheVisitorsWaitOnce()
+    {
+        _jobs.Jobs[RequestId] = JobState.Collecting;
+        _jobs.Age = TimeSpan.FromSeconds(140);
+
+        await Runner().RunAsync(StageRunner.Analyze, RequestId, 504230, _ => Task.CompletedTask, Token);
+        await Runner().RunAsync(StageRunner.Analyze, RequestId, 504230, _ => Task.CompletedTask, Token);   // redelivered
+
+        Assert.Equal([140d], _metrics.Values(MetricNames.AnalysisWaitSeconds));
+        Assert.Equal((RequestId, (uint?)504230), (_metrics.Emitted[0].RequestId, _metrics.Emitted[0].AppId));
+    }
+
+    [Fact]
+    public async Task Move_ToFailed_CountsTheJobOnce_EvenWhenTheGiveUpFollows()
+    {
+        _jobs.Jobs[RequestId] = JobState.Analyzing;
+
+        await Progress().MoveAsync(RequestId, 504230, JobState.Failed, "terminal", Token);
+        await Progress().MoveAsync(RequestId, 504230, JobState.Failed, "Retries exhausted.", Token);
+
+        Assert.Equal([1d], _metrics.Values(MetricNames.JobsFailed));
+        Assert.Empty(_metrics.Values(MetricNames.AnalysisWaitSeconds));
+    }
+
+    [Fact]
+    public async Task Move_ToAnActiveState_CountsNothing()
+    {
+        _jobs.Jobs[RequestId] = JobState.Queued;
+
+        await Progress().MoveAsync(RequestId, 504230, JobState.Collecting, "", Token);
+
+        Assert.Empty(_metrics.Emitted);
+    }
+
+    [Fact]
+    public async Task Request_Created_CountsTheRequest_AndALimitCountsARefusal()
+    {
+        await Requests().RequestAsync(504230, Token);
+        _jobs.Answer = new AnalysisRequestResult(RequestOutcome.DailySpendLimit);
+        await Requests().RequestAsync(367520, Token);
+
+        Assert.Equal([1d], _metrics.Values(MetricNames.AnalysesRequested));
+        Assert.Equal([1d], _metrics.Values(MetricNames.RequestsRefused));
     }
 
     [Fact]

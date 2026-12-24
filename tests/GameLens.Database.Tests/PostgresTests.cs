@@ -154,7 +154,7 @@ public sealed class PostgresTests(PostgresFixture fixture) : IClassFixture<Postg
 
         Assert.Equal(RequestOutcome.Created, result.Outcome);
         Assert.Equal(1L, await CountAsync(source, $"SELECT count(*) FROM jobs WHERE request_id = '{old}' AND status = 'expired'"));
-        Assert.False(await jobs.MoveAsync(old, JobState.Collecting, "", Token));
+        Assert.Null(await jobs.MoveAsync(old, JobState.Collecting, "", Token));
     }
 
     [Fact]
@@ -165,13 +165,27 @@ public sealed class PostgresTests(PostgresFixture fixture) : IClassFixture<Postg
         var id = NewId();
         await jobs.RequestAnalysisAsync(504230, id, Requester.Visitor, null, VisitorLimits, Token);
 
-        Assert.True(await jobs.MoveAsync(id, JobState.Collecting, "", Token));
-        Assert.True(await jobs.MoveAsync(id, JobState.Collecting, "", Token));
-        Assert.True(await jobs.MoveAsync(id, JobState.Analyzing, "", Token));
-        Assert.False(await jobs.MoveAsync(id, JobState.Collecting, "", Token));
-        Assert.True(await jobs.MoveAsync(id, JobState.Ready, "", Token));
-        Assert.False(await jobs.MoveAsync(id, JobState.Failed, "late", Token));
-        Assert.False(await jobs.MoveAsync(NewId(), JobState.Failed, "unknown", Token));
+        Assert.NotNull(await jobs.MoveAsync(id, JobState.Collecting, "", Token));
+        Assert.NotNull(await jobs.MoveAsync(id, JobState.Collecting, "", Token));
+        Assert.NotNull(await jobs.MoveAsync(id, JobState.Analyzing, "", Token));
+        Assert.Null(await jobs.MoveAsync(id, JobState.Collecting, "", Token));
+        Assert.NotNull(await jobs.MoveAsync(id, JobState.Ready, "", Token));
+        Assert.Null(await jobs.MoveAsync(id, JobState.Failed, "late", Token));
+        Assert.Null(await jobs.MoveAsync(NewId(), JobState.Failed, "unknown", Token));
+    }
+
+    [Fact]
+    public async Task Move_ReturnsTheJobsAgeSinceItsRequest()
+    {
+        var (jobs, source) = await JobsAsync();
+        await using var _ = source;
+        var id = NewId();
+        await jobs.RequestAnalysisAsync(504230, id, Requester.Visitor, null, VisitorLimits, Token);
+        await ExecuteAsync(source, $"UPDATE jobs SET created_at = now() - interval '95 seconds' WHERE request_id = '{id}'");
+
+        var age = await jobs.MoveAsync(id, JobState.Failed, "test", Token);
+
+        Assert.InRange(age!.Value.TotalSeconds, 95, 125);
     }
 
     [Fact]
@@ -323,7 +337,7 @@ public sealed class PostgresTests(PostgresFixture fixture) : IClassFixture<Postg
             uint appId, string requestId, Requester requester, string? fallbackName, RequestLimits limits, CancellationToken cancellationToken) =>
             _store.RequestAnalysisAsync(appId, requestId, requester, fallbackName, limits, cancellationToken);
 
-        public Task<bool> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken) =>
+        public Task<TimeSpan?> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken) =>
             _store.MoveAsync(requestId, target, detail, cancellationToken);
     }
 }

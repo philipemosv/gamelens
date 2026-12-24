@@ -62,8 +62,11 @@ public interface IJobStore
         uint appId, string requestId, Requester requester, string? fallbackName, RequestLimits limits, CancellationToken cancellationToken);
 
     /// <summary>Guarded transition: only from the states <see cref="JobStates.AllowedFrom"/> lists.</summary>
-    /// <returns>False when the job is not in one of them (out of order, expired, already finished): nothing changed.</returns>
-    Task<bool> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken);
+    /// <returns>
+    /// The job's age (from its request to this move) when it moved; null when it is not in one of
+    /// those states (out of order, expired, already finished): nothing changed.
+    /// </returns>
+    Task<TimeSpan?> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken);
 }
 
 public static class JobStates

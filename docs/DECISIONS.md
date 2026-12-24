@@ -449,3 +449,46 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **A stage 6 smoke-test message was left in the collect queue.** To check that a malformed message goes to the dead-letter queue, the AI sent "this is not a request" on 2026-12-23 and did not delete it afterwards, so the `collect-dlq` alarm stayed in ALARM for a day with nothing really broken. Found while checking the alarms before stage 7; the message was deleted and the queue is empty. Rule: a smoke test that writes to a live queue or table removes what it wrote in the same step.
 - **The `architect`'s 7a design dropped version 1 of `request_analysis` in the same migration** that created version 2, which would have broken requests between the migration and the deploy, whatever the order. Caught while writing the deploy steps; the two versions coexist, and version 1 is dropped after the deploy (0003).
 - **Spend left out requests cut by the deadline, and a pending entry could be retried under another request's id.** Both caught by the `reviewer` before the PR (see D-048).
+
+### D-049: Custom metrics as Embedded Metric Format, and one dashboard
+- **Why:** stage 7 asks for a metrics dashboard. Before this, health meant reading log groups one by one, and cost lived only in the `spend` table (D-048).
+- **How metrics are published:** Embedded Metric Format (EMF). The function writes one JSON line with an `_aws` block to stdout, and CloudWatch Logs extracts the metrics.
+  - No API call, no SDK and no IAM permission.
+  - The line is written directly with one `Console.Out.Write`, never through `ILogger`, whose JSON console logger would nest it under `Message`. Not `WriteLine`: in the text log format the Lambda .NET runtime prefixes `timestamp requestId info` to `WriteLine` output, and a line that does not start with `{` is not EMF. Lines written with `Write` (the logger's) arrive as raw JSON, as the `$.LogLevel` filter shows.
+  - Written with `Utf8JsonWriter`, so a pt-BR culture still writes `0.05`.
+  - `"Dimensions": [[]]` and standard resolution.
+  - Comparison: like structured logging where a field becomes a counter; no Performance Monitor agent or push API.
+- **Nine custom metrics, namespace `GameLens`, no dimensions** (9 of the 10 free; each name is one billed metric, US$ 0.30 a month after the free tier):
+
+  | Metric | Emitted | Note |
+  |---|---|---|
+  | `PipelineErrors` | metric filter (existing) | |
+  | `AnalysisCostUsd` | end of each analysis attempt | from the meter's running tally, so it does not depend on the ledger write; retries included, like the ledger |
+  | `AnswersRejected` | end of each analysis attempt | DeepSeek answers rejected by validation or unreadable, counted in the meter |
+  | `EmbeddingsReused` | end of each analysis attempt | % of the sample already cached; a retry reuses what attempt 1 paid, so it reads high then |
+  | `AnalysisWaitSeconds` | job moved to ready | request to ready (`RETURNING now() - created_at`); its sample count is the number of completed analyses |
+  | `JobsFailed` | job moved to failed | collect, analyze or "could not be queued" |
+  | `AnalysesRequested` | the API created a job | owner CLI requests are not counted |
+  | `RequestsRefused` | the API refused on a count or spend cap | |
+  | `SteamThrottled` | end of each collect attempt | Steam 429 retries |
+
+  - Names live in `MetricNames`; a test pins them, and the EMF writer refuses any other name (a typo would be a new billed metric).
+  - Attempts that never reach a paid call (themes already computed, chart only, refused by a cap) emit no run metrics.
+- **Each outcome is counted once:** `JobsFailed` and `AnalysisWaitSeconds` are emitted in `JobProgress`, only when the guarded move succeeds. A redelivered message, the give-up after a terminal failure, or a late duplicate is refused by the database and counts nothing. A deadline retry is not a failure; the job fails only when it moves to failed. Accepted gaps: a last attempt killed outright never runs the give-up, so its job expires uncounted (the DLQ alarm covers it); a move that committed but whose answer was lost (Data API timeout, then a retry finds a final state) is not counted either.
+- **Dashboard `GameLens`** in the site stack:
+  - Rows: spend per day with the US$ 2 cap line, analyses per day with the 10-request line, real Bedrock embedding tokens; wait, rejected answers, reuse, throttling; Lambda errors, throttles and durations, queue depth and oldest message; API 4xx, 5xx and p90 latency, Aurora capacity; CloudFront requests and 5xx rate, and the 5 alarms.
+  - 34 metrics + 5 alarms, under the free tier's 50 per dashboard (1 of 3 free dashboards). Viewing it in the console is free; sharing it or reading metrics by API is not.
+  - Site stack because it creates the HTTP API and the distribution (generated ids). The pipeline's functions, queues and alarms are named in `PipelineSettings`, so no cross-stack export is needed (an export would lock the API and distribution against replacement). Tests check the names, the 50-metric limit and no dimensions.
+  - CloudFront and Bedrock metrics are read in us-east-1.
+  - Daily points are 24 h buckets and only approximate UTC days; the `spend` table stays the authority for the caps.
+  - "Completed" and "failed" include the owner's CLI jobs (the functions move them); "requested" and "refused" count only the site.
+- **First reconciliation (Hades II, 2026-12-24):** Bedrock counted 242,383 real input tokens against 267,408 estimated by D-048 (10% over, the safe side). The dashboard now shows both.
+- **No new alarms** (5 of 10): the spend cap and failures already fire `pipeline-errors`.
+- **Fixed before the PR (`reviewer`):** the first version wrote the EMF line with `WriteLine`, which the Lambda runtime prefixes, so no metric would have been extracted while every test passed (they use a `StringWriter`). My pre-build check had looked at the logger's lines, which use `Write`. A test now uses a writer that prefixes `WriteLine` like the runtime.
+- **Rejected:**
+  - `PutMetricData` (a network call per value, an IAM grant, latency);
+  - Powertools Metrics (adds a `Service` dimension by default and a dependency);
+  - one metric filter per log message (couples metrics to log wording);
+  - a dimension per game or outcome (one billed metric per value);
+  - Lambda run time as "analysis seconds" (already the free `Duration`);
+  - the dashboard in the pipeline stack (needs two exports from the site stack).

@@ -175,6 +175,8 @@ public sealed class SiteStack : Stack
         }));
         distribution.GrantCreateInvalidation(deployRole);
 
+        OperationsDashboard.Add(this, api, distribution);
+
         new CfnOutput(this, "BucketName", new CfnOutputProps { Value = bucket.BucketName });
         new CfnOutput(this, "DistributionId", new CfnOutputProps { Value = distribution.DistributionId });
         new CfnOutput(this, "SiteUrl", new CfnOutputProps { Value = $"https://{distribution.DistributionDomainName}" });

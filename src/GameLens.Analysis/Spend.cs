@@ -21,6 +21,17 @@ public sealed class SpendPrices
 /// <summary>Tokens of one or more paid calls, and their price in micro-dollars (US$ 1 = 1,000,000), rounded up.</summary>
 public sealed record SpendEntry(long ChatCacheHitTokens, long ChatCacheMissTokens, long ChatOutputTokens, long EmbeddingTokens, long MicroUsd);
 
+/// <summary>Running totals of a <see cref="SpendMeter"/>; subtract two to get one run.</summary>
+public sealed record SpendTally(long MicroUsd, long RejectedAnswers)
+{
+    public static SpendTally operator -(SpendTally after, SpendTally before)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        ArgumentNullException.ThrowIfNull(before);
+        return new(after.MicroUsd - before.MicroUsd, after.RejectedAnswers - before.RejectedAnswers);
+    }
+}
+
 /// <summary>
 /// Adds up what paid calls cost while a run goes on; <see cref="Drain"/> takes the total so far
 /// to be recorded. Thread-safe: embedding batches run in parallel. One per container, which runs
@@ -33,6 +44,8 @@ public sealed class SpendMeter(SpendPrices prices)
     private long _miss;
     private long _output;
     private long _embedding;
+    private long _drainedMicroUsd;
+    private long _rejectedAnswers;
 
     /// <summary>A chat answer with a usage object: every attempt counts, also one rejected and retried.</summary>
     public void AddChat(long cacheHitTokens, long cacheMissTokens, long outputTokens)
@@ -59,17 +72,34 @@ public sealed class SpendMeter(SpendPrices prices)
         }
     }
 
+    /// <summary>A chat answer rejected by validation (or unreadable) and asked again: a quality signal, reported per run (D-049).</summary>
+    public void AddRejectedAnswer() => Interlocked.Increment(ref _rejectedAnswers);
+
     /// <summary>Takes what was spent since the last drain, or null when nothing was.</summary>
     public SpendEntry? Drain()
     {
-        long hit, miss, output, embedding;
+        long hit, miss, output, embedding, microUsd;
         lock (_gate)
         {
             (hit, miss, output, embedding) = (_hit, _miss, _output, _embedding);
             _hit = _miss = _output = _embedding = 0;
+            microUsd = MicroUsd(hit, miss, output, embedding);
+            _drainedMicroUsd += microUsd;
         }
 
-        return hit + miss + output + embedding == 0 ? null : new SpendEntry(hit, miss, output, embedding, MicroUsd(hit, miss, output, embedding));
+        return hit + miss + output + embedding == 0 ? null : new SpendEntry(hit, miss, output, embedding, microUsd);
+    }
+
+    /// <summary>
+    /// Everything measured since the container started, drained or not, and never reset: a run's
+    /// share is the difference between two readings, whether or not its ledger writes succeeded.
+    /// </summary>
+    public SpendTally Tally()
+    {
+        lock (_gate)
+        {
+            return new SpendTally(_drainedMicroUsd + MicroUsd(_hit, _miss, _output, _embedding), Interlocked.Read(ref _rejectedAnswers));
+        }
     }
 
     /// <summary>tokens × (US$ per 1M) is already in micro-dollars; rounded up so many small calls never add up to less than they cost.</summary>

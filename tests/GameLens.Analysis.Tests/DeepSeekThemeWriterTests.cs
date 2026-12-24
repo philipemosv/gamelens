@@ -136,6 +136,7 @@ public class DeepSeekThemeWriterTests
 
         var entry = spend.Drain()!;
         Assert.Equal((800L, 1_200L, 200L), (entry.ChatCacheHitTokens, entry.ChatCacheMissTokens, entry.ChatOutputTokens));
+        Assert.Equal(1, spend.Tally().RejectedAnswers);
     }
 
     [Fact]

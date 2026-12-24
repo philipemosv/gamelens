@@ -16,6 +16,7 @@ namespace GameLens.Pipeline;
 /// <param name="workRoot">Local scratch space (Lambda: /tmp). Cleared per request.</param>
 /// <param name="embeddingStore">Shared embeddings (pgvector). Without it they stay in cache/{appId}/embeddings.jsonl.</param>
 /// <param name="spend">Records what the run spends and refuses a paid run over the spend caps (D-048). Without it nothing is recorded or capped.</param>
+/// <param name="metrics">Cost, rejected answers and embedding reuse of each attempt that reached the paid calls (D-049).</param>
 public sealed partial class AnalyzeJob(
     IObjectStore data,
     ThemeAnalyzer analyzer,
@@ -26,7 +27,8 @@ public sealed partial class AnalyzeJob(
     string workRoot,
     ILogger<AnalyzeJob> logger,
     IEmbeddingStore? embeddingStore = null,
-    SpendRecorder? spend = null)
+    SpendRecorder? spend = null,
+    IMetrics? metrics = null)
 {
     /// <summary>
     /// Time left to save paid results after the deadline token fires. Part of the Lambda's 75 s
@@ -58,6 +60,29 @@ public sealed partial class AnalyzeJob(
         }
 
         await publisher.PublishAsync(game, series, result, cancellationToken).ConfigureAwait(false);
+    }
+
+    private void EmitRunMetrics(AnalyzeRequest request, AnalysisPlan plan, SpendTally? run)
+    {
+        if (metrics is null)
+        {
+            return;
+        }
+
+        var reviews = plan.Sample.Positive.Count + plan.Sample.Negative.Count;
+        List<MetricValue> values = reviews == 0
+            ? []
+            : [new(MetricNames.EmbeddingsReused, Math.Clamp(100.0 * (reviews - plan.ReviewsToEmbed) / reviews, 0, 100), MetricUnit.Percent)];
+        if (run is not null)
+        {
+            values.Add(new(MetricNames.AnalysisCostUsd, run.MicroUsd / 1_000_000d, MetricUnit.None));
+            values.Add(new(MetricNames.AnswersRejected, run.RejectedAnswers, MetricUnit.Count));
+        }
+
+        if (values.Count > 0)
+        {
+            metrics.Emit(values, request.RequestId, request.AppId);
+        }
     }
 
     private async Task<AnalysisResult?> AnalyseAsync(AnalyzeRequest request, Game game, CancellationToken cancellationToken)
@@ -112,6 +137,7 @@ public sealed partial class AnalyzeJob(
                     throw new TerminalPipelineException($"{game.Name}: {refusal}");
                 }
 
+                var before = spend?.Tally();
                 try
                 {
                     outcome = await analyzer.RunAsync(game.Name, plan, cache,
@@ -127,6 +153,10 @@ public sealed partial class AnalyzeJob(
 
                     // Also on failure and on the deadline: what was paid for is kept for the retry.
                     await SaveCacheAsync(request.AppId, work, cacheFiles).ConfigureAwait(false);
+
+                    // Per attempt, also failed or cut by the deadline: a retry really paid again (D-048, D-049).
+                    // After the cache: nothing here may cost what was paid for.
+                    EmitRunMetrics(request, plan, before is null ? null : spend!.Tally() - before);
                 }
             }
 

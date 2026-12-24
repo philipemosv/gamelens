@@ -16,7 +16,8 @@ public sealed class PostgresJobStore(IDataApi db) : IJobStore
 
     internal const string MoveSql =
         "UPDATE jobs SET status = :status, detail = :detail, updated_at = now() "
-        + "WHERE request_id = CAST(:request_id AS uuid) AND status = ANY(string_to_array(:from_states, ','))";
+        + "WHERE request_id = CAST(:request_id AS uuid) AND status = ANY(string_to_array(:from_states, ',')) "
+        + "RETURNING CAST(EXTRACT(EPOCH FROM now() - created_at) * 1000 AS bigint) AS age_ms";
 
     public async Task<AnalysisRequestResult> RequestAnalysisAsync(
         uint appId, string requestId, Requester requester, string? fallbackName, RequestLimits limits, CancellationToken cancellationToken)
@@ -50,7 +51,7 @@ public sealed class PostgresJobStore(IDataApi db) : IJobStore
         return new AnalysisRequestResult(outcome, row.Text("request_id"), status is null ? null : JobStates.Parse(status), row.Text("game_name"));
     }
 
-    public async Task<bool> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken)
+    public async Task<TimeSpan?> MoveAsync(string requestId, JobState target, string detail, CancellationToken cancellationToken)
     {
         var result = await db.ExecuteAsync(MoveSql, new Dictionary<string, object?>
         {
@@ -59,6 +60,7 @@ public sealed class PostgresJobStore(IDataApi db) : IJobStore
             ["request_id"] = requestId,
             ["from_states"] = string.Join(',', JobStates.AllowedFrom(target).Select(JobStates.Name)),
         }, cancellationToken).ConfigureAwait(false);
-        return result.Affected == 1;
+        // Rows, not the affected count: with RETURNING the count is not what the Data API documents.
+        return result.Rows.Count == 1 ? TimeSpan.FromMilliseconds(result.Rows[0].RequiredLong("age_ms")) : null;
     }
 }
