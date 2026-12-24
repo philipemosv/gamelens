@@ -79,7 +79,7 @@ public sealed class SiteStack : Stack
         {
             Code = FunctionCode.FromInline(ReadFunction("thumbnail-allowlist.js")),
             Runtime = FunctionRuntime.JS_2_0,
-            Comment = "Only game capsules pass to the Steam CDN origin",
+            Comment = "Only game capsules and key art pass to the Steam CDN origin",
         });
 
         var distribution = new Distribution(this, "Site", new DistributionProps

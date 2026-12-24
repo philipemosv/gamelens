@@ -87,7 +87,27 @@ export function parseShard(value: unknown): CatalogGame[] {
   );
 }
 
-/** Steam's small capsule, served through our CloudFront (only this file pattern is allowed there). */
+/** Games per id shard: data/catalog/{version}/ids/{floor(appId / 10000)}.json (D-046). */
+export const ID_SHARD_SIZE = 10_000;
+
+export function idShard(appId: number): number {
+  return Math.floor(appId / ID_SHARD_SIZE);
+}
+
+/** Steam's small capsule, served through our CloudFront (only allowed file patterns pass there). */
 export function thumbnailUrl(appId: number): string {
   return `/store_item_assets/steam/apps/${appId}/capsule_231x87.jpg`;
+}
+
+/** Steam's wide key art without text (1920×620), the report page's background (D-046). */
+export function heroUrl(appId: number): string {
+  return `/store_item_assets/steam/apps/${appId}/library_hero.jpg`;
+}
+
+/** Up to two letters for a game with no capsule: "Hollow Knight" → "HK". */
+export function initials(name: string): string {
+  const letters = words(name)
+    .filter((w) => !STOP_WORDS.has(w))
+    .map((w) => w[0].toUpperCase());
+  return letters.slice(0, 2).join('') || '?';
 }

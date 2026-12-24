@@ -18,6 +18,7 @@ interface Fake {
   findReport: (appId: number) => Promise<Report | null>;
   getStatus?: (appId: number) => Promise<AnalysisStatus | null>;
   requestAnalysis?: (appId: number) => Promise<AnalysisReply>;
+  findName?: (appId: number) => Promise<string | null>;
 }
 
 const settle = async (fixture: { whenStable(): Promise<unknown> }) => {
@@ -34,6 +35,7 @@ async function render(appId: string, fake: Fake) {
         provide: GameDataService,
         useValue: {
           getStatus: () => Promise.resolve(null),
+          findName: () => Promise.resolve(null),
           ...fake,
         } satisfies Partial<GameDataService>,
       },
@@ -54,10 +56,12 @@ describe('ReportPage', () => {
     const page = el(await render('814380', { findReport: () => Promise.resolve(fresh(partial)) }));
 
     expect(page.querySelector('h1')?.textContent).toBe('Sekiro');
-    expect(page.querySelector('.hero')?.textContent).toBe('85.8%');
-    expect(page.querySelector('.meta')?.textContent).toContain(
-      '183 English reviews since Mar 21, 2019',
-    );
+    expect(page.querySelector('.figure .big')?.textContent).toBe('85.8%');
+    expect(Array.from(page.querySelectorAll('dd')).map((d) => d.textContent)).toEqual([
+      '183',
+      'Mar 21, 2019',
+      expect.any(String),
+    ]);
     expect(page.querySelector('.notice')?.textContent).toContain('Partial report.');
     expect(page.textContent).not.toContain('Update it');
   });
@@ -69,7 +73,7 @@ describe('ReportPage', () => {
 
     expect(page.querySelector('.notice')).toBeNull();
     expect(
-      Array.from(page.querySelectorAll('app-theme-columns h2')).map((h) => h.textContent),
+      Array.from(page.querySelectorAll('app-theme-columns h2')).map((h) => h.textContent?.trim()),
     ).toEqual(['In negative reviews', 'In positive reviews']);
     expect(Array.from(page.querySelectorAll('section h3')).map((h) => h.textContent)).toEqual([
       'Difficulty spikes',
@@ -90,14 +94,14 @@ describe('ReportPage', () => {
 
     const page = el(await render('814380', { findReport: () => Promise.resolve(hostile) }));
 
-    expect(page.querySelector('img')).toBeNull();
+    expect(page.querySelector('app-theme-columns img')).toBeNull();
     expect(page.textContent).toContain('<img src=x onerror=alert(1)>');
   });
 
   it('offers to update a report older than 30 days', async () => {
     const page = el(await render('814380', { findReport: () => Promise.resolve(partial) }));
 
-    expect(page.textContent).toContain('more than 30 days old');
+    expect(page.querySelector('.stale')?.textContent).toContain('older than 30 days');
   });
 
   it('shows "not found" for a malformed id', async () => {
@@ -113,7 +117,40 @@ describe('ReportPage', () => {
       await render('814380', { findReport: () => Promise.reject(new Error('network')) }),
     );
 
-    expect(page.querySelector('[role=alert]')?.textContent).toContain('could not be loaded');
+    expect(page.querySelector('h2')?.textContent).toBe('The report could not be loaded');
+    expect(page.querySelector('[role=alert]')?.textContent).toContain('Check your connection');
+  });
+
+  it('tries a failed load again by reloading, never by starting an analysis', async () => {
+    let calls = 0;
+    const requestAnalysis = vi.fn();
+    const fixture = await render('814380', {
+      findReport: () =>
+        ++calls === 1 ? Promise.reject(new Error('network')) : Promise.resolve(fresh(partial)),
+      requestAnalysis,
+    });
+
+    el(fixture).querySelector<HTMLButtonElement>('button')!.click();
+    await settle(fixture);
+
+    expect(requestAnalysis).not.toHaveBeenCalled();
+    expect(el(fixture).querySelector('h1')?.textContent).toBe('Sekiro');
+  });
+
+  it('ignores a name lookup that finishes after the visitor moved to another game', async () => {
+    let resolveName!: (n: string) => void;
+    const fixture = await render('504230', {
+      findReport: (id) =>
+        Promise.resolve(id === 1 ? { ...fresh(partial), appId: 1, name: 'Other' } : null),
+      findName: () => new Promise((r) => (resolveName = r)),
+    });
+
+    fixture.componentRef.setInput('appId', '1');
+    await settle(fixture);
+    resolveName('Celeste');
+    await settle(fixture);
+
+    expect(el(fixture).querySelector('h1')?.textContent).toBe('Other');
   });
 
   it('offers an analysis for a game without a report, and never starts one by itself', async () => {
@@ -127,6 +164,20 @@ describe('ReportPage', () => {
       '/store_item_assets/steam/apps/504230/capsule_231x87.jpg',
     );
     expect(requestAnalysis).not.toHaveBeenCalled();
+  });
+
+  it('names a game opened from a direct link from the catalog, else by its id', async () => {
+    const named = el(
+      await render('504230', {
+        findReport: () => Promise.resolve(null),
+        findName: () => Promise.resolve('Celeste'),
+      }),
+    );
+    expect(named.querySelector('h1')?.textContent).toBe('Celeste');
+
+    TestBed.resetTestingModule();
+    const unknown = el(await render('504230', { findReport: () => Promise.resolve(null) }));
+    expect(unknown.querySelector('h1')?.textContent).toBe('Steam app 504230');
   });
 
   it('after the click, follows the status file until the report is ready', async () => {
@@ -181,7 +232,9 @@ describe('ReportPage', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     fixture.detectChanges();
     expect(requestAnalysis).toHaveBeenCalledTimes(2);
-    expect(el(fixture).textContent).toContain('Analysis in progress');
+    expect(el(fixture).querySelector('[aria-current=step]')?.textContent).toContain(
+      'Waiting in line',
+    );
   });
 
   it('explains the daily limit', async () => {
@@ -253,7 +306,10 @@ describe('ReportPage', () => {
         provideRouter([]),
         {
           provide: GameDataService,
-          useValue: { findReport: (id: number) => (id === 1 ? Promise.resolve(other) : slow) },
+          useValue: {
+            findReport: (id: number) => (id === 1 ? Promise.resolve(other) : slow),
+            findName: () => Promise.resolve(null),
+          },
         },
       ],
     });

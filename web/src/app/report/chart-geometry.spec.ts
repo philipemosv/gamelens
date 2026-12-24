@@ -8,8 +8,7 @@ import {
   linearScale,
   nearestIndex,
   niceCeil,
-  percentDomain,
-  percentTicks,
+  areaPaths,
   toPoints,
   yearTicks,
 } from './chart-geometry';
@@ -58,15 +57,18 @@ describe('chart geometry', () => {
     expect(linePaths(points, (i) => i, linearScale([0, 100], [100, 0])).partial).toBeNull();
   });
 
-  it('starts the percent axis at the tens below the lowest month and ends at 100', () => {
-    expect(percentDomain(toPoints([month('a', 93, 7), month('b', 81, 19)]))).toEqual([70, 100]);
-    expect(percentDomain(toPoints([month('a', 1, 99)]))).toEqual([0, 100]);
-    expect(percentDomain([])).toEqual([0, 100]);
-  });
+  it('fills one area per run of months with reviews, closed on the 0% line', () => {
+    const points = toPoints([
+      month('a', 9, 1),
+      month('b', 0, 0),
+      month('c', 5, 5),
+      month('d', 1, 1, true),
+    ]);
 
-  it('uses clean tick steps', () => {
-    expect(percentTicks([70, 100])).toEqual([70, 75, 80, 85, 90, 95, 100]);
-    expect(percentTicks([0, 100])).toEqual([0, 20, 40, 60, 80, 100]);
+    expect(areaPaths(points, (i) => i * 10, linearScale([0, 100], [100, 0]))).toEqual([
+      'M0,10 L0,100 L0,100 Z',
+      'M20,50 L20,100 L20,100 Z',
+    ]);
   });
 
   it('rounds the volume axis up to 1, 2 or 5 × 10^k', () => {
@@ -80,10 +82,6 @@ describe('chart geometry', () => {
     expect(nearestIndex(-20, 10, plot)).toBe(0);
     expect(nearestIndex(500, 10, plot)).toBe(9);
     expect(bandCenter(0, 10, plot)).toBe(5);
-  });
-
-  it('ignores the partial month when choosing the percent axis', () => {
-    expect(percentDomain(toPoints([month('a', 95, 5), month('b', 0, 1, true)]))).toEqual([90, 100]);
   });
 
   it('labels fewer years when the plot is narrow, so labels never overlap', () => {

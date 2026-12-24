@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
-import { CatalogGame, CatalogPointer, parseCatalogPointer, parseShard } from './catalog';
+import { CatalogGame, CatalogPointer, idShard, parseCatalogPointer, parseShard } from './catalog';
 import { GameIndex, Report, parseGameIndex, parseReport } from './contract';
 
 /** Root of the published files (S3 through CloudFront). */
@@ -141,6 +141,23 @@ export class GameDataService {
       this.shards.set(id, shard);
     }
     return shard;
+  }
+
+  /**
+   * The name of any Steam game by id, for direct links to a game without a report. Null when
+   * unknown for any reason (an older catalog without the id index answers 403): the page then
+   * shows "Steam app {id}".
+   */
+  async findName(appId: number): Promise<string | null> {
+    try {
+      const { version } = await this.getPointer();
+      const games = parseShard(
+        await this.getJson(`${DATA_ROOT}catalog/${version}/ids/${idShard(appId)}.json`),
+      );
+      return games.find((g) => g.appId === appId)?.name ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private getJson(url: string): Promise<unknown> {

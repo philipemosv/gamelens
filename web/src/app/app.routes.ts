@@ -4,6 +4,8 @@ export const routes: Routes = [
   {
     path: '',
     title: 'GameLens',
+    // The home page is dark from top to bottom, footer included.
+    data: { dark: true },
     loadComponent: () => import('./pages/search-page').then((m) => m.SearchPage),
   },
   {

@@ -82,6 +82,33 @@ public sealed class CatalogTests
     }
 
     [Fact]
+    public async Task Import_WritesIdShards_ForEveryGame_IncludingNamesWithoutASearchKey()
+    {
+        await Job(new FakeAppList(Page(false, new SteamApp(570, "Dota 2", 1), new SteamApp(12345, "東方", 1)))).RunAsync(Token);
+
+        var shard = System.Text.Encoding.UTF8.GetString(_site.Read("data/catalog/20261228T060000Z/ids/0.json"));
+        Assert.Contains("[570,\"Dota 2\"]", shard, StringComparison.Ordinal);
+        Assert.True(_site.Objects.ContainsKey("data/catalog/20261228T060000Z/ids/1.json"));
+    }
+
+    [Fact]
+    public async Task Import_CleanupDeletesOldIdShards_ButNeverFoldersThatAreNotVersions()
+    {
+        _site.Objects["data/catalog/20261214T060000Z/ids/0.json"] = ([], "\"1\"", StorageKeys.Json);
+        _site.Objects["data/catalog/20261221T060000Z/ids/0.json"] = ([], "\"2\"", StorageKeys.Json);
+        _site.Objects["data/catalog/manual/notes.json"] = ([], "\"4\"", StorageKeys.Json);
+        _site.Objects["data/" + CatalogIndex.PointerPath] =
+            (CatalogIndex.Serialize(new CatalogPointer(1, "20261221T060000Z", 1, _time.GetUtcNow().AddDays(-7))), "\"3\"", StorageKeys.Json);
+
+        await Job(new FakeAppList(Page(false, new SteamApp(504230, "Celeste", 1)))).RunAsync(Token);
+
+        Assert.False(_site.Objects.ContainsKey("data/catalog/20261214T060000Z/ids/0.json"));
+        Assert.True(_site.Objects.ContainsKey("data/catalog/20261221T060000Z/ids/0.json"));
+        Assert.True(_site.Objects.ContainsKey("data/catalog/manual/notes.json"));
+        Assert.True(_site.Objects.ContainsKey("data/" + CatalogIndex.PointerPath));
+    }
+
+    [Fact]
     public async Task Import_KeepsThePreviousVersion_AndDeletesOlderOnes()
     {
         _site.Objects["data/catalog/20261214T060000Z/cel.json"] = ([], "\"1\"", StorageKeys.Json);

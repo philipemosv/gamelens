@@ -33,6 +33,18 @@ public static class CatalogIndex
 
     public static string ShardPath(string version, string key) => $"catalog/{version}/{key}.json";
 
+    /// <summary>Games per id shard, for name lookup by app id (D-046). Mirrored in web/src/app/data/catalog.ts: change both together.</summary>
+    public const uint IdShardSize = 10_000;
+
+    public static uint IdShard(uint appId) => appId / IdShardSize;
+
+    public static string IdShardPath(string version, uint shard) => $"catalog/{version}/ids/{shard}.json";
+
+    /// <summary>Id shards: every game, including names with no search key (non-Latin scripts), sorted by id.</summary>
+    public static IReadOnlyDictionary<uint, IReadOnlyList<CatalogEntry>> BuildIdShards(IEnumerable<CatalogEntry> games) =>
+        games.GroupBy(g => IdShard(g.AppId))
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<CatalogEntry>)[.. g.OrderBy(e => e.AppId)]);
+
     /// <summary>Lower case, accents removed, every run of other characters a single space: "Pokémon: Red" → ["pokemon", "red"].</summary>
     public static IReadOnlyList<string> Words(string name)
     {

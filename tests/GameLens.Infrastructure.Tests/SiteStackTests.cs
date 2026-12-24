@@ -206,11 +206,13 @@ public sealed class SiteStackTests
 
     [Theory]
     [InlineData("/store_item_assets/steam/apps/504230/capsule_231x87.jpg", "pass")]
+    [InlineData("/store_item_assets/steam/apps/504230/library_hero.jpg", "pass")]
+    [InlineData("/store_item_assets/steam/apps/504230/library_hero_2x.jpg", "403")]
     [InlineData("/store_item_assets/steam/apps/504230/header.jpg", "403")]
     [InlineData("/store_item_assets/steam/apps/abc/capsule_231x87.jpg", "403")]
     [InlineData("/store_item_assets/steam/apps/504230/capsule_231x87.jpg/../../x", "403")]
     [InlineData("/store_item_assets/other/file.js", "403")]
-    public void ThumbnailFunction_PassesOnlyCapsules(string uri, string expected)
+    public void ThumbnailFunction_PassesOnlyCapsulesAndKeyArt(string uri, string expected)
     {
         var output = RunFunction(SiteStack.ReadFunction("thumbnail-allowlist.js"),
             $"var r = handler({{request:{{uri:{JsonSerializer.Serialize(uri)}, querystring:{{a:{{value:'1'}}}}}}}});"

@@ -101,4 +101,24 @@ describe('GameDataService', () => {
       .flush('', { status: 404, statusText: 'Not Found' });
     expect(await missing).toEqual([]);
   });
+
+  it('finds any game name by id in its id shard, and gives null when the shard is missing', async () => {
+    const found = service.findName(1145360);
+    http
+      .expectOne('/data/catalog/current.json')
+      .flush({ schemaVersion: 1, version: '20261228T060000Z', games: 1 });
+    await new Promise((r) => setTimeout(r));
+    http
+      .expectOne('/data/catalog/20261228T060000Z/ids/114.json')
+      .flush({ schemaVersion: 1, games: [[1145360, 'Hades']] });
+    expect(await found).toBe('Hades');
+
+    // A catalog published before the id index: S3 answers 403 for a missing key.
+    const missing = service.findName(504230);
+    await new Promise((r) => setTimeout(r));
+    http
+      .expectOne('/data/catalog/20261228T060000Z/ids/50.json')
+      .flush('', { status: 403, statusText: 'Forbidden' });
+    expect(await missing).toBeNull();
+  });
 });

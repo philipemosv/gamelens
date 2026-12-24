@@ -43,4 +43,14 @@ public sealed class CatalogIndexTests
 
         Assert.Equal("{\"schemaVersion\":1,\"games\":[[1,\"Pokémon \\\"Red\\\"\"]]}", json);
     }
+
+    [Theory]
+    [InlineData(570u, 0u)]
+    [InlineData(9999u, 0u)]
+    [InlineData(10000u, 1u)]
+    [InlineData(1285190u, 128u)]
+    public void IdShard_IsTheAppIdDividedByTenThousand(uint appId, uint expected)
+    {
+        Assert.Equal(expected, CatalogIndex.IdShard(appId));
+    }
 }
