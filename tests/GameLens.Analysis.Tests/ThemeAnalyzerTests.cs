@@ -106,6 +106,19 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_CallsAfterPhase_AfterTheEmbeddingsAndEachPolarity()
+    {
+        var cache = new AnalysisCache(_dir);
+        var analyzer = Analyzer();
+        var phases = 0;
+
+        await analyzer.RunAsync("Sekiro", analyzer.Plan(Sample(), cache), cache, _ => { phases++; return Task.CompletedTask; },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, phases);
+    }
+
+    [Fact]
     public async Task Run_GroupedThemes_AreMergedWithTheirReviewsAdded()
     {
         _writer.Merge = [1, 2];   // topics 1 and 2 are the same complaint

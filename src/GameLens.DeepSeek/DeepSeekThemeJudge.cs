@@ -11,9 +11,9 @@ namespace GameLens.DeepSeek;
 /// that names themes. Thinking tokens are billed as output and count against max_tokens, so the
 /// limit is high and a truncated answer is retried. Treated as non-deterministic; answers are cached.
 /// </summary>
-public sealed class DeepSeekThemeJudge(HttpClient http, DeepSeekOptions options, TimeProvider time) : IThemeJudge
+public sealed class DeepSeekThemeJudge(HttpClient http, DeepSeekOptions options, TimeProvider time, SpendMeter? spend = null) : IThemeJudge
 {
-    private readonly DeepSeekChat _chat = new(http, options, time);
+    private readonly DeepSeekChat _chat = new(http, options, time, spend);
 
     public string ModelKey =>
         string.Create(CultureInfo.InvariantCulture, $"deepseek:{options.Model}:max{options.JudgeMaxTokens}:thinking");
@@ -191,9 +191,9 @@ public sealed class DeepSeekThemeJudge(HttpClient http, DeepSeekOptions options,
 /// Classifier for shares (D-036): the judge's labelling prompt with thinking off, temperature 0.
 /// Its cache key says so, so it never collides with the judge's.
 /// </summary>
-public sealed class DeepSeekThemeClassifier(HttpClient http, DeepSeekOptions options, TimeProvider time) : IThemeClassifier
+public sealed class DeepSeekThemeClassifier(HttpClient http, DeepSeekOptions options, TimeProvider time, SpendMeter? spend = null) : IThemeClassifier
 {
-    private readonly DeepSeekChat _chat = new(http, options, time);
+    private readonly DeepSeekChat _chat = new(http, options, time, spend);
 
     public string ModelKey =>
         string.Create(CultureInfo.InvariantCulture, $"deepseek:{options.Model}:t{options.GroupingTemperature}:max{options.ClassifierMaxTokens}:no-thinking");

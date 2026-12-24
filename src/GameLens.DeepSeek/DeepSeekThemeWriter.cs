@@ -58,9 +58,9 @@ public sealed class ThemeWriterException(string message, bool transient = false)
 /// <see cref="DeepSeekOptions.MaxAttempts"/> times. Thinking is disabled: it is on by default and
 /// its reasoning tokens are billed.
 /// </summary>
-public sealed class DeepSeekThemeWriter(HttpClient http, DeepSeekOptions options, TimeProvider time) : IThemeWriter
+public sealed class DeepSeekThemeWriter(HttpClient http, DeepSeekOptions options, TimeProvider time, SpendMeter? spend = null) : IThemeWriter
 {
-    private readonly DeepSeekChat _chat = new(http, options, time);
+    private readonly DeepSeekChat _chat = new(http, options, time, spend);
 
     public string ModelKey =>
         string.Create(CultureInfo.InvariantCulture, $"deepseek:{options.Model}:t{options.Temperature}:max{options.MaxTokens}:no-thinking");
@@ -204,7 +204,15 @@ internal sealed record Thinking([property: JsonPropertyName("type")] string Type
 
 internal sealed record ChatResponse(
     [property: JsonPropertyName("model")] string? Model,
-    [property: JsonPropertyName("choices")] IReadOnlyList<ChatChoice>? Choices);
+    [property: JsonPropertyName("choices")] IReadOnlyList<ChatChoice>? Choices,
+    [property: JsonPropertyName("usage")] ChatUsage? Usage = null);
+
+/// <summary>Documented on every non-streaming answer; prompt_tokens = cache hit + cache miss. Billed on prompt and completion tokens.</summary>
+internal sealed record ChatUsage(
+    [property: JsonPropertyName("prompt_tokens")] long PromptTokens,
+    [property: JsonPropertyName("completion_tokens")] long CompletionTokens,
+    [property: JsonPropertyName("prompt_cache_hit_tokens")] long? PromptCacheHitTokens,
+    [property: JsonPropertyName("prompt_cache_miss_tokens")] long? PromptCacheMissTokens);
 
 internal sealed record ChatChoice(
     [property: JsonPropertyName("message")] ChatMessage? Message,

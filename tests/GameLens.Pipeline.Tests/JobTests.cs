@@ -27,7 +27,7 @@ public sealed class JobTests
     private StageRunner Runner() => new(_data, StageRunner.IsKnownTerminal, _time, NullLogger<StageRunner>.Instance, Progress());
 
     private AnalysisRequests Requests() =>
-        new(_site, _jobs, Progress(), _collect, new RequestOptions(), _time, NullLogger<AnalysisRequests>.Instance);
+        new(_site, _jobs, Progress(), _collect, new RequestOptions(), _time, NullLogger<AnalysisRequests>.Instance, new SpendCaps());
 
     private PublicStatus? Status(uint appId) =>
         _site.Objects.TryGetValue(StorageKeys.SiteStatus(appId), out var o) ? JsonSerializer.Deserialize(o.Content, PipelineJson.Context.PublicStatus) : null;
@@ -266,6 +266,26 @@ public sealed class JobTests
         var reply = await Requests().RequestAsync(504230, Token);
 
         Assert.Equal(new RequestReply(429, "daily-limit", (int)TimeSpan.FromHours(5.5).TotalSeconds), reply);
+    }
+
+    [Fact]
+    public async Task Request_PassesTheSpendCapsInMicroDollars()
+    {
+        await Requests().RequestAsync(504230, Token);
+
+        Assert.Equal((2_000_000L, 15_000_000L), (_jobs.LastLimits!.DailySpendMicroUsd, _jobs.LastLimits.MonthlySpendMicroUsd));
+    }
+
+    [Theory]
+    [InlineData(RequestOutcome.DailySpendLimit, "daily-limit")]
+    [InlineData(RequestOutcome.MonthlySpendLimit, "monthly-limit")]
+    public async Task Request_SpendLimit_AnswersLikeTheCountLimit(RequestOutcome outcome, string state)
+    {
+        _jobs.Answer = new AnalysisRequestResult(outcome);
+
+        var reply = await Requests().RequestAsync(504230, Token);
+
+        Assert.Equal((429, state), (reply.HttpStatus, reply.State));
     }
 
     [Fact]

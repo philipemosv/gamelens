@@ -153,8 +153,21 @@ public sealed partial class ThemeAnalyzer(
         return new AnalysisPlan(sample, missing.Count, tokens, themeCalls, classifierCalls, decimal.Round(usd, 4));
     }
 
-    public async Task<AnalysisOutcome> RunAsync(string gameName, AnalysisPlan plan, AnalysisCache cache, CancellationToken cancellationToken)
+    public Task<AnalysisOutcome> RunAsync(string gameName, AnalysisPlan plan, AnalysisCache cache, CancellationToken cancellationToken) =>
+        RunAsync(gameName, plan, cache, afterPhase: null, cancellationToken);
+
+    /// <param name="afterPhase">Called after the embeddings and after each polarity: the functions record what was spent so far (D-048).</param>
+    public async Task<AnalysisOutcome> RunAsync(
+        string gameName, AnalysisPlan plan, AnalysisCache cache, Func<CancellationToken, Task>? afterPhase, CancellationToken cancellationToken)
     {
+        async Task PhaseDone()
+        {
+            if (afterPhase is not null)
+            {
+                await afterPhase(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         // Guards first: nothing is called if the run would go over budget.
         if (plan.EmbeddingTokens > options.MaxEmbeddingTokensPerRun)
         {
@@ -163,6 +176,7 @@ public sealed partial class ThemeAnalyzer(
         }
 
         await EmbedMissingAsync(plan.Sample, cache, cancellationToken).ConfigureAwait(false);
+        await PhaseDone().ConfigureAwait(false);
 
         var budget = new CallBudget(options.MaxThemeCallsPerRun, "Analyzer:MaxThemeCallsPerRun");
         var classifierBudget = new CallBudget(options.MaxClassifierCallsPerRun, "Analyzer:MaxClassifierCallsPerRun");
@@ -178,7 +192,9 @@ public sealed partial class ThemeAnalyzer(
         }
 
         var complaints = await ThemesFor(Polarity.Negative, plan.Sample.Negative).ConfigureAwait(false);
+        await PhaseDone().ConfigureAwait(false);
         var praise = await ThemesFor(Polarity.Positive, plan.Sample.Positive).ConfigureAwait(false);
+        await PhaseDone().ConfigureAwait(false);
         LogDone(complaints.Count, praise.Count, themeCalls, classifierBudget.Used);
 
         return new AnalysisOutcome(new AnalysisResult(

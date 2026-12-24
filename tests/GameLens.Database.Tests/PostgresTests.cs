@@ -206,6 +206,94 @@ public sealed class PostgresTests(PostgresFixture fixture) : IClassFixture<Postg
         Assert.Equal(1L, await CountAsync(source, "SELECT count(*) FROM games WHERE name = 'Two (Remastered)'"));
     }
 
+    private static readonly RequestLimits SpendCapped = VisitorLimits with { DailySpendMicroUsd = 2_000_000, MonthlySpendMicroUsd = 15_000_000 };
+
+    [Fact]
+    public async Task RequestAnalysis_DailySpendCapReached_RefusesAndLeavesNoJobOrCount()
+    {
+        var (jobs, source) = await JobsAsync();
+        await using var _ = source;
+        await new PostgresSpendLedger(jobs.Db).RecordAsync(NewId(), NewId(), new(0, 0, 0, 0, 2_000_000), Token);
+
+        var result = await jobs.RequestAnalysisAsync(504230, NewId(), Requester.Visitor, null, SpendCapped, Token);
+
+        Assert.Equal(RequestOutcome.DailySpendLimit, result.Outcome);
+        Assert.Equal(0L, await CountAsync(source, "SELECT count(*) FROM jobs"));
+        Assert.Equal(0L, await CountAsync(source, "SELECT count(*) FROM usage_counters"));
+    }
+
+    [Fact]
+    public async Task RequestAnalysis_MonthlySpendCapReached_Refuses()
+    {
+        var (jobs, source) = await JobsAsync();
+        await using var _ = source;
+        await new PostgresSpendLedger(jobs.Db).RecordAsync(NewId(), NewId(), new(0, 0, 0, 0, 1_000_000), Token);
+
+        var result = await jobs.RequestAnalysisAsync(504230, NewId(), Requester.Visitor, null,
+            SpendCapped with { MonthlySpendMicroUsd = 1_000_000 }, Token);
+
+        Assert.Equal(RequestOutcome.MonthlySpendLimit, result.Outcome);
+    }
+
+    [Fact]
+    public async Task RequestAnalysis_OverTheSpendCap_StillShowsAnActiveJob()
+    {
+        var (jobs, source) = await JobsAsync();
+        await using var _ = source;
+        var running = NewId();
+        await jobs.RequestAnalysisAsync(504230, running, Requester.Visitor, null, SpendCapped, Token);
+        await new PostgresSpendLedger(jobs.Db).RecordAsync(NewId(), running, new(0, 0, 0, 0, 5_000_000), Token);
+
+        var result = await jobs.RequestAnalysisAsync(504230, NewId(), Requester.Visitor, null, SpendCapped, Token);
+
+        Assert.Equal(RequestOutcome.Existing, result.Outcome);
+        Assert.Equal(running, result.RequestId);
+    }
+
+    [Fact]
+    public async Task RequestAnalysis_OwnerOverTheSpendCap_IsNeverRefused()
+    {
+        var (jobs, source) = await JobsAsync();
+        await using var _ = source;
+        await new PostgresSpendLedger(jobs.Db).RecordAsync(NewId(), NewId(), new(0, 0, 0, 0, 50_000_000), Token);
+
+        var result = await jobs.RequestAnalysisAsync(504230, NewId(), Requester.Owner, null, OwnerLimits, Token);
+
+        Assert.Equal(RequestOutcome.Created, result.Outcome);
+    }
+
+    [Fact]
+    public async Task RequestAnalysis_Version1_StillAnswers_UntilItIsDropped()
+    {
+        var (jobs, source) = await JobsAsync();
+        await using var _ = source;
+
+        var result = await jobs.Db.ExecuteAsync(
+            "SELECT outcome FROM request_analysis(CAST(:app AS integer), CAST(:id AS uuid), 'visitor', CAST(NULL AS text), "
+            + "CAST(2 AS integer), CAST(3 AS integer), CAST('10 hours' AS interval))",
+            new Dictionary<string, object?> { ["app"] = 504230, ["id"] = NewId() }, Token);
+
+        Assert.Equal("created", result.Rows.Single().RequiredText("outcome"));
+    }
+
+    [Fact]
+    public async Task Spend_SameEntryTwice_CountsOnce_AndTotalsSayWhoAsked()
+    {
+        var (jobs, source) = await JobsAsync();
+        await using var _ = source;
+        var ledger = new PostgresSpendLedger(jobs.Db);
+        var owner = NewId();
+        await jobs.RequestAnalysisAsync(504230, owner, Requester.Owner, null, OwnerLimits, Token);
+        var entry = NewId();
+
+        await ledger.RecordAsync(entry, owner, new(10, 20, 30, 40, 1_234), Token);
+        await ledger.RecordAsync(entry, owner, new(10, 20, 30, 40, 1_234), Token);
+        await ledger.RecordAsync(NewId(), owner, new(0, 0, 0, 0, 766), Token);
+
+        Assert.Equal(new SpendTotals(2_000, 2_000, OwnerJob: true), await ledger.TotalsAsync(owner, Token));
+        Assert.False((await ledger.TotalsAsync(NewId(), Token)).OwnerJob);
+    }
+
     private async Task<(Jobs Store, NpgsqlDataSource Source)> JobsAsync()
     {
         var (db, source) = await fixture.NewDatabaseAsync();

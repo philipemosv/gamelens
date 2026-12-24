@@ -53,7 +53,8 @@ public sealed partial class AnalysisRequests(
     ICollectSender collect,
     RequestOptions options,
     TimeProvider time,
-    ILogger<AnalysisRequests> logger)
+    ILogger<AnalysisRequests> logger,
+    SpendCaps? spendCaps = null)
 {
     public async Task<RequestReply> RequestAsync(uint appId, CancellationToken cancellationToken)
     {
@@ -68,7 +69,8 @@ public sealed partial class AnalysisRequests(
         try
         {
             result = await jobs.RequestAnalysisAsync(appId, requestId, Requester.Visitor, fallbackName: null,
-                new RequestLimits(options.DailyLimit, options.MonthlyLimit, options.StaleAfter), cancellationToken).ConfigureAwait(false);
+                new RequestLimits(options.DailyLimit, options.MonthlyLimit, options.StaleAfter, spendCaps?.DailyMicroUsd, spendCaps?.MonthlyMicroUsd),
+                cancellationToken).ConfigureAwait(false);
         }
         catch (DatabaseStartingException)
         {
@@ -94,11 +96,12 @@ public sealed partial class AnalysisRequests(
         {
             case RequestOutcome.UnknownGame:
                 return new RequestReply(404, RequestReply.UnknownGame);
-            case RequestOutcome.DailyLimit:
-                LogLimit(appId, RequestReply.DailyLimit);
+            // Spend caps answer like the count caps (the site needs nothing new), but are logged apart (D-048).
+            case RequestOutcome.DailyLimit or RequestOutcome.DailySpendLimit:
+                LogLimit(appId, result.Outcome == RequestOutcome.DailySpendLimit ? "daily-spend-limit" : RequestReply.DailyLimit);
                 return new RequestReply(429, RequestReply.DailyLimit, SecondsUntil(now.UtcDateTime.Date.AddDays(1), now));
-            case RequestOutcome.MonthlyLimit:
-                LogLimit(appId, RequestReply.MonthlyLimit);
+            case RequestOutcome.MonthlyLimit or RequestOutcome.MonthlySpendLimit:
+                LogLimit(appId, result.Outcome == RequestOutcome.MonthlySpendLimit ? "monthly-spend-limit" : RequestReply.MonthlyLimit);
                 var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
                 return new RequestReply(429, RequestReply.MonthlyLimit, SecondsUntil(month, now));
             case RequestOutcome.Existing:
