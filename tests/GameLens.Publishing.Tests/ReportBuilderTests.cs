@@ -96,6 +96,29 @@ public class ReportBuilderTests
     }
 
     [Fact]
+    public void MergeIndex_ReplacesTheSameGameAndKeepsOthersSorted()
+    {
+        var hades = new Game("Hades", new SteamAppId(1145360), new DateOnly(2019, 12, 10), new DateOnly(2020, 9, 17));
+        var current = ReportBuilder.BuildIndex([ReportBuilder.Build(Sekiro, Series), ReportBuilder.Build(hades, Series)]);
+        var newer = new MonthlySeries(Series.AsOf, [new MonthlyScore("2019-03", 1, 1)]);
+        var celeste = new Game("Celeste", new SteamAppId(504230), new DateOnly(2018, 1, 25), new DateOnly(2018, 1, 25));
+
+        var merged = ReportBuilder.MergeIndex(ReportBuilder.MergeIndex(current, ReportBuilder.Build(Sekiro, newer)), ReportBuilder.Build(celeste, newer));
+
+        Assert.Equal(["Celeste", "Hades", "Sekiro"], merged.Games.Select(g => g.Name));
+        Assert.Equal(2, merged.Games.Single(g => g.Name == "Sekiro").TotalReviews);
+        Assert.Equal(current.Games.Single(g => g.Name == "Hades"), merged.Games.Single(g => g.Name == "Hades"));
+    }
+
+    [Fact]
+    public void MergeIndex_NoIndexYet_StartsOne()
+    {
+        var merged = ReportBuilder.MergeIndex(null, ReportBuilder.Build(Sekiro, Series));
+
+        Assert.Equal([814380u], merged.Games.Select(g => g.AppId));
+    }
+
+    [Fact]
     public void WriteIfChanged_DoesNotRewriteIdenticalContent()
     {
         var path = Path.Combine(Path.GetTempPath(), "gamelens-tests", Guid.NewGuid().ToString("N"), "r.json");

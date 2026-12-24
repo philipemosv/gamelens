@@ -17,7 +17,6 @@ internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics, S
     // filter=1 sorts by creation date, the same field date_range filters on. With filter=2
     // (updated) a review edited mid-run would move and could be skipped or read twice.
     private const int FilterRecent = 1;
-    private const int AllReviewTypes = 0;
     private const int AllPurchaseTypes = 1;
 
     // 1 = exclude periods Steam flags as off-topic review bombs (Steam's default, made explicit).
@@ -36,14 +35,14 @@ internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics, S
 
     public async Task<ReviewPage> GetPageAsync(
         SteamAppId appId, DateRange range, string cursor, CancellationToken cancellationToken,
-        int pageSize = ISteamReviewClient.FullPageSize)
+        int pageSize = ISteamReviewClient.FullPageSize, ReviewKind kind = ReviewKind.All)
     {
         ArgumentException.ThrowIfNullOrEmpty(cursor);
 
         // If any worker was throttled, every worker waits here before its next page.
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
 
-        using var response = await http.GetAsync(BuildRequestUri(appId, range, cursor, pageSize), cancellationToken)
+        using var response = await http.GetAsync(BuildRequestUri(appId, range, cursor, pageSize, kind), cancellationToken)
             .ConfigureAwait(false);
 
         // Throws with the status code only. The body is never logged: it contains author ids.
@@ -65,7 +64,8 @@ internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics, S
     /// only differ in page size (same filters, same language, same date bounds).
     /// </remarks>
     internal static string BuildRequestUri(
-        SteamAppId appId, DateRange range, string cursor, int pageSize = ISteamReviewClient.FullPageSize)
+        SteamAppId appId, DateRange range, string cursor, int pageSize = ISteamReviewClient.FullPageSize,
+        ReviewKind kind = ReviewKind.All)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, ISteamReviewClient.FullPageSize);
@@ -80,7 +80,7 @@ internal sealed class SteamReviewClient(HttpClient http, SteamMetrics metrics, S
             Cursor: cursor,
             NumPerPage: pageSize,
             Filter: FilterRecent,
-            ReviewType: AllReviewTypes,
+            ReviewType: (int)kind,
             PurchaseType: AllPurchaseTypes,
             Languages: English,
             FilterOfftopicActivity: ExcludeOfftopicActivity,

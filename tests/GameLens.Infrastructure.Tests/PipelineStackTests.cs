@@ -1,0 +1,183 @@
+using System.Text.Json;
+
+using Amazon.CDK;
+using Amazon.CDK.Assertions;
+
+using Match = Amazon.CDK.Assertions.Match;
+
+namespace GameLens.Infrastructure.Tests;
+
+public sealed class PipelineStackTests
+{
+    private static Template Synth(string? alertEmail = null)
+    {
+        var app = new App();
+        var env = new Amazon.CDK.Environment { Account = "111122223333", Region = "us-east-2" };
+        var site = new SiteStack(app, "Site", new StackProps { Env = env });
+        var asset = Path.Combine(Path.GetTempPath(), "gamelens-functions-asset");
+        Directory.CreateDirectory(asset);
+        File.WriteAllText(Path.Combine(asset, "GameLens.Functions.dll"), "placeholder");
+        return Template.FromStack(new PipelineStack(app, "Pipeline", new PipelineStackProps
+        {
+            Env = env,
+            SiteBucket = site.Bucket,
+            FunctionsAsset = asset,
+            AlertEmail = alertEmail,
+        }));
+    }
+
+    private static readonly string[] Arm64 = ["arm64"];
+
+    private static readonly Lazy<Template> Pipeline = new(() => Synth());
+
+    private static Dictionary<string, object> Props(params (string Key, object Value)[] items) => items.ToDictionary(i => i.Key, i => i.Value);
+
+    private static IEnumerable<JsonElement> Resources(string type) =>
+        JsonSerializer.SerializeToElement(Pipeline.Value.ToJSON()).GetProperty("Resources").EnumerateObject()
+            .Select(r => r.Value).Where(r => r.GetProperty("Type").GetString() == type);
+
+    [Theory]
+    [InlineData("gamelens-collect", 3600, 5)]
+    [InlineData("gamelens-analyze", 5400, 3)]
+    public void Queue_HasSixTimesTheFunctionTimeout_AndADeadLetterQueue(string name, int visibility, int maxReceiveCount)
+    {
+        Pipeline.Value.HasResourceProperties("AWS::SQS::Queue", Props(
+            ("QueueName", name),
+            ("VisibilityTimeout", visibility),
+            ("RedrivePolicy", Match.ObjectLike(Props(("maxReceiveCount", maxReceiveCount))))));
+        Pipeline.Value.HasResourceProperties("AWS::SQS::Queue", Props(("QueueName", name + "-dlq"), ("MessageRetentionPeriod", 1_209_600)));
+        Pipeline.Value.HasResourceProperties("AWS::CloudWatch::Alarm", Props(("AlarmName", name + "-dlq-not-empty"), ("Threshold", 1)));
+    }
+
+    [Fact]
+    public void EventSources_ReadOneMessageAtATime_AtMostTwoInstances_ReportingPartialFailures()
+    {
+        var mappings = Resources("AWS::Lambda::EventSourceMapping").Select(m => m.GetProperty("Properties")).ToList();
+
+        Assert.Equal(2, mappings.Count);
+        Assert.All(mappings, m =>
+        {
+            Assert.Equal(1, m.GetProperty("BatchSize").GetInt32());
+            Assert.Equal(2, m.GetProperty("ScalingConfig").GetProperty("MaximumConcurrency").GetInt32());
+            Assert.Equal(["ReportBatchItemFailures"], m.GetProperty("FunctionResponseTypes").EnumerateArray().Select(t => t.GetString()));
+        });
+        Assert.DoesNotContain(Resources("AWS::Lambda::Function"), f => f.GetProperty("Properties").TryGetProperty("ReservedConcurrentExecutions", out _));
+    }
+
+    [Theory]
+    [InlineData("gamelens-collect", 600, 512)]
+    [InlineData("gamelens-analyze", 900, 1024)]
+    public void Function_RunsDotnet10OnArm_WithLogsKeptTwoWeeks(string name, int timeout, int memory)
+    {
+        Pipeline.Value.HasResourceProperties("AWS::Lambda::Function", Props(
+            ("FunctionName", name), ("Runtime", "dotnet10"), ("Architectures", Arm64), ("Timeout", timeout), ("MemorySize", memory)));
+        Pipeline.Value.HasResourceProperties("AWS::Logs::LogGroup", Props(("LogGroupName", "/aws/lambda/" + name), ("RetentionInDays", 14)));
+    }
+
+    [Fact]
+    public void DataBucket_IsPrivate_AndExpiresReviewText()
+    {
+        Pipeline.Value.HasResourceProperties("AWS::S3::Bucket", Props(
+            ("PublicAccessBlockConfiguration", Props(("BlockPublicAcls", true), ("BlockPublicPolicy", true), ("IgnorePublicAcls", true), ("RestrictPublicBuckets", true))),
+            ("LifecycleConfiguration", Match.ObjectLike(Props(("Rules", Match.ArrayWith([
+                Match.ObjectLike(Props(("Prefix", "snapshots/"), ("ExpirationInDays", 90), ("Status", "Enabled"))),
+            ])))))));
+    }
+
+    /// <summary>"action on resource" for every statement of the policies attached to one function's role.</summary>
+    private static List<string> Grants(string function)
+    {
+        return [.. Resources("AWS::IAM::Policy")
+            .Select(p => p.GetProperty("Properties"))
+            .Where(p => p.GetProperty("Roles").GetRawText().Contains(function + "ServiceRole", StringComparison.Ordinal))
+            .SelectMany(p => p.GetProperty("PolicyDocument").GetProperty("Statement").EnumerateArray())
+            .SelectMany(st => Values(st.GetProperty("Action")).SelectMany(a => Values(st.GetProperty("Resource")).Select(r => $"{a} on {Short(r)}")))
+            .Distinct()
+            .Order(StringComparer.Ordinal)];
+
+        static IEnumerable<JsonElement> Values(JsonElement e) => e.ValueKind == JsonValueKind.Array ? e.EnumerateArray() : [e];
+    }
+
+    /// <summary>A resource without CloudFormation syntax: references become logical ids ("DataBucketE3889A50/snapshots/*").</summary>
+    private static string Short(JsonElement resource)
+    {
+        if (resource.ValueKind == JsonValueKind.String)
+        {
+            return resource.GetString()!;
+        }
+
+        var (function, argument) = resource.EnumerateObject().Select(p => (p.Name, p.Value)).Single();
+        return function switch
+        {
+            "Fn::Join" => string.Concat(argument[1].EnumerateArray().Select(Short)),
+            "Fn::GetAtt" => argument[0].GetString()!,
+            _ => argument.GetString()!,   // Ref, Fn::ImportValue
+        };
+    }
+
+    private const string Site = "Site:ExportsOutputFnGetAttSiteBucket397A1860ArnB404F589";
+
+    [Fact]
+    public void Collector_CanOnlyWriteSnapshotsAndQueueTheAnalysis()
+    {
+        Assert.Equal(
+        [
+            "s3:GetObject on DataBucketE3889A50/snapshots/*",
+            "s3:ListBucket on DataBucketE3889A50",
+            "s3:PutObject on DataBucketE3889A50/snapshots/*",
+            "s3:PutObject on DataBucketE3889A50/status/*",
+            "sqs:ChangeMessageVisibility on GamelensCollect4AAAFA0A",
+            "sqs:DeleteMessage on GamelensCollect4AAAFA0A",
+            "sqs:GetQueueAttributes on GamelensAnalyze2309865D",
+            "sqs:GetQueueAttributes on GamelensCollect4AAAFA0A",
+            "sqs:GetQueueUrl on GamelensAnalyze2309865D",
+            "sqs:GetQueueUrl on GamelensCollect4AAAFA0A",
+            "sqs:ReceiveMessage on GamelensCollect4AAAFA0A",
+            "sqs:SendMessage on GamelensAnalyze2309865D",
+        ], Grants("Collector"));
+    }
+
+    [Fact]
+    public void Analyzer_CanCallOnlyCohere_ReadOnlyItsKey_AndWriteOnlyReportsOnTheSite()
+    {
+        Assert.Equal(
+        [
+            "bedrock:InvokeModel on arn:aws:bedrock:us-east-1::foundation-model/cohere.embed-v4:0",
+            "s3:GetObject on DataBucketE3889A50/analysis/*",
+            "s3:GetObject on DataBucketE3889A50/cache/*",
+            "s3:GetObject on DataBucketE3889A50/snapshots/*",
+            $"s3:GetObject on {Site}/data/games.json",
+            $"s3:GetObject on {Site}/data/reports/*",
+            "s3:ListBucket on DataBucketE3889A50",
+            $"s3:ListBucket on {Site}",
+            "s3:PutObject on DataBucketE3889A50/analysis/*",
+            "s3:PutObject on DataBucketE3889A50/cache/*",
+            "s3:PutObject on DataBucketE3889A50/status/*",
+            $"s3:PutObject on {Site}/data/games.json",
+            $"s3:PutObject on {Site}/data/reports/*",
+            "sqs:ChangeMessageVisibility on GamelensAnalyze2309865D",
+            "sqs:DeleteMessage on GamelensAnalyze2309865D",
+            "sqs:GetQueueAttributes on GamelensAnalyze2309865D",
+            "sqs:GetQueueUrl on GamelensAnalyze2309865D",
+            "sqs:ReceiveMessage on GamelensAnalyze2309865D",
+            "ssm:GetParameter on arn:AWS::Partition:ssm:us-east-2:111122223333:parameter/gamelens/deepseek-api-key",
+        ], Grants("Analyzer"));
+    }
+
+    [Fact]
+    public void ErrorLogs_FromBothFunctions_RaiseAnAlarm()
+    {
+        var filters = Resources("AWS::Logs::MetricFilter").Select(f => f.GetProperty("Properties")).ToList();
+
+        Assert.Equal(2, filters.Count);
+        Assert.All(filters, f => Assert.Equal("{ $.LogLevel = \"Error\" }", f.GetProperty("FilterPattern").GetString()));
+        Pipeline.Value.HasResourceProperties("AWS::CloudWatch::Alarm", Props(("AlarmName", "gamelens-pipeline-errors"), ("MetricName", "PipelineErrors")));
+    }
+
+    [Fact]
+    public void Alerts_EmailOnlyWhenGivenAtDeploy()
+    {
+        Pipeline.Value.ResourceCountIs("AWS::SNS::Subscription", 0);
+        Synth("owner@example.com").HasResourceProperties("AWS::SNS::Subscription", Props(("Protocol", "email"), ("Endpoint", "owner@example.com")));
+    }
+}

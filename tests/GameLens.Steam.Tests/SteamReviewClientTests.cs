@@ -224,4 +224,16 @@ public sealed class SteamReviewClientTests : IDisposable
         series.Remove("num_per_page");
         Assert.Equal(full, series);
     }
+
+    [Fact]
+    public void BuildRequestUri_ReviewKind_SetsReviewType()
+    {
+        static string ReviewType(string uri) =>
+            JsonDocument.Parse(Uri.UnescapeDataString(uri[(uri.IndexOf('=', StringComparison.Ordinal) + 1)..]))
+                .RootElement.GetProperty("review_type").GetRawText();
+
+        Assert.Equal("0", ReviewType(SteamReviewClient.BuildRequestUri(Sekiro, April2019, "*")));
+        Assert.Equal("1", ReviewType(SteamReviewClient.BuildRequestUri(Sekiro, April2019, "*", kind: ReviewKind.Positive)));
+        Assert.Equal("2", ReviewType(SteamReviewClient.BuildRequestUri(Sekiro, April2019, "*", kind: ReviewKind.Negative)));
+    }
 }

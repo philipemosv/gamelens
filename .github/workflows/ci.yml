@@ -145,22 +145,19 @@ jobs:
           role-session-name: gamelens-deploy-${{ github.run_id }}
           aws-region: us-east-2
 
-      # Order keeps visitors with the site open working:
+      # data/ (reports and games.json) belongs to the analysis pipeline (D-040): this job never
+      # writes or deletes there. Order keeps visitors with the site open working:
       # 1. hashed files (js, css, media) for a year, never deleted: an open tab may still ask for an old chunk;
-      # 2. reports, then the index that lists them, so no listed report is missing;
-      # 3. other unhashed files, short cache (a browser cache cannot be invalidated);
-      # 4. index.html last; 5. remove reports no longer published; 6. drop the CDN copies.
+      # 2. other unhashed files, short cache (a browser cache cannot be invalidated);
+      # 3. index.html last; 4. drop the CDN copies.
       - name: Upload
         if: steps.latest.outputs.publish == 'true'
         run: |
           aws s3 sync "$OUT" "s3://$BUCKET" --exclude '*' --include '*.js' --include '*.css' --include 'media/*' \
             --cache-control 'public, max-age=31536000, immutable'
-          aws s3 sync "$OUT/data/reports" "s3://$BUCKET/data/reports" --cache-control 'public, max-age=60'
-          aws s3 cp "$OUT/data/games.json" "s3://$BUCKET/data/games.json" --cache-control 'public, max-age=60'
           aws s3 sync "$OUT" "s3://$BUCKET" --exclude '*.js' --exclude '*.css' --exclude 'media/*' --exclude 'data/*' --exclude index.html \
             --cache-control 'public, max-age=3600'
           aws s3 cp "$OUT/index.html" "s3://$BUCKET/index.html" --cache-control 'public, max-age=60'
-          aws s3 sync "$OUT/data" "s3://$BUCKET/data" --delete --cache-control 'public, max-age=60'
 
       - name: Invalidate CDN cache
         if: steps.latest.outputs.publish == 'true'

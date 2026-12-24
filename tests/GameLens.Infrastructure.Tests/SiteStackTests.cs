@@ -90,19 +90,19 @@ public sealed class SiteStackTests
     }
 
     [Fact]
-    public void DeployRole_CanOnlyUploadDeleteDataAndInvalidate()
+    public void DeployRole_CanOnlyUploadOutsideDataAndInvalidate()
     {
         var granted = Statements("AWS::IAM::Policy")
-            .SelectMany(st => Actions(st).Select(a => $"{a} on {Resource(st)}"))
+            .SelectMany(st => Actions(st).Select(a => $"{st.GetProperty("Effect").GetString()} {a} on {Resource(st)}"))
             .Order(StringComparer.Ordinal)
             .ToList();
 
         Assert.Equal(
         [
-            "cloudfront:CreateInvalidation on distribution/SiteE53D7754",
-            "s3:DeleteObject on SiteBucket397A1860/data/*",
-            "s3:ListBucket on SiteBucket397A1860",
-            "s3:PutObject on SiteBucket397A1860/*",
+            "Allow cloudfront:CreateInvalidation on distribution/SiteE53D7754",
+            "Allow s3:ListBucket on SiteBucket397A1860",
+            "Allow s3:PutObject on SiteBucket397A1860/*",
+            "Deny s3:PutObject on SiteBucket397A1860/data/*",
         ], granted);
 
         var role = Single("AWS::IAM::Role").GetProperty("Properties");

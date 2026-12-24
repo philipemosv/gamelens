@@ -3,7 +3,8 @@ using Amazon.CDK;
 using GameLens.Infrastructure;
 
 // Deployed by the owner with short-lived admin credentials (README, "Infrastructure"):
-// npx aws-cdk@2.1152.0 deploy GameLensGitHubOidc GameLensSite
+// dotnet publish src/GameLens.Functions -c Release -r linux-arm64 -o artifacts/functions
+// npx aws-cdk@2.1152.0 deploy GameLensGitHubOidc GameLensSite GameLensPipeline [-c alertEmail=...]
 var current = System.Environment.GetEnvironmentVariable("CDK_DEFAULT_ACCOUNT");
 if (current is not null && current != SiteSettings.AccountId)
 {
@@ -25,6 +26,25 @@ var env = new Amazon.CDK.Environment
 var oidc = new GitHubOidcStack(app, "GameLensGitHubOidc", new StackProps { Env = env, Description = "GitHub Actions OIDC provider (shared)" });
 var site = new SiteStack(app, "GameLensSite", new StackProps { Env = env, Description = "GameLens public site: S3 + CloudFront" });
 site.AddStackDependency(oidc);
+
+// cdk.json runs this program from src/GameLens.Infrastructure.
+var functions = Path.GetFullPath(Path.Combine("..", "..", PipelineSettings.FunctionsPublishDirectory));
+if (!File.Exists(Path.Combine(functions, "GameLens.Functions.dll")))
+{
+    await Console.Error.WriteLineAsync(
+        $"No published functions in {functions}. Run from the repository root first: "
+        + $"dotnet publish src/GameLens.Functions -c Release -r linux-arm64 -o {PipelineSettings.FunctionsPublishDirectory}");
+    return 1;
+}
+
+_ = new PipelineStack(app, "GameLensPipeline", new PipelineStackProps
+{
+    Env = env,
+    Description = "GameLens on-demand analysis: SQS + Lambda",
+    SiteBucket = site.Bucket,
+    FunctionsAsset = functions,
+    AlertEmail = app.Node.TryGetContext("alertEmail") as string,
+});
 
 app.Synth();
 return 0;

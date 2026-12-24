@@ -21,6 +21,7 @@ internal sealed class DeepSeekChat(HttpClient http, DeepSeekOptions options, Tim
         }
 
         var reason = "";
+        var serviceFailed = false;
         for (var attempt = 1; attempt <= options.MaxAttempts; attempt++)
         {
             if (attempt > 1)
@@ -40,12 +41,12 @@ internal sealed class DeepSeekChat(HttpClient http, DeepSeekOptions options, Tim
             }
             catch (HttpRequestException ex)
             {
-                reason = $"network error: {ex.Message}";
+                (reason, serviceFailed) = ($"network error: {ex.Message}", true);
                 continue;
             }
             catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                reason = "timeout";
+                (reason, serviceFailed) = ("timeout", true);
                 continue;
             }
 
@@ -58,7 +59,7 @@ internal sealed class DeepSeekChat(HttpClient http, DeepSeekOptions options, Tim
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    reason = $"HTTP {(int)response.StatusCode}";
+                    (reason, serviceFailed) = ($"HTTP {(int)response.StatusCode}", true);
                     continue;
                 }
 
@@ -70,7 +71,7 @@ internal sealed class DeepSeekChat(HttpClient http, DeepSeekOptions options, Tim
                 catch (JsonException)
                 {
                     // A 200 with an HTML page or a cut-off body: retry like any other bad answer.
-                    reason = "invalid response body";
+                    (reason, serviceFailed) = ("invalid response body", false);
                     continue;
                 }
 
@@ -80,11 +81,11 @@ internal sealed class DeepSeekChat(HttpClient http, DeepSeekOptions options, Tim
                     return value;
                 }
 
-                reason = problem;
+                (reason, serviceFailed) = (problem, false);
             }
         }
 
-        throw new ThemeWriterException($"DeepSeek gave no usable answer after {options.MaxAttempts} attempts (last: {reason}).");
+        throw new ThemeWriterException($"DeepSeek gave no usable answer after {options.MaxAttempts} attempts (last: {reason}).", transient: serviceFailed);
     }
 
     internal static (string? Content, string Problem) Content(ChatResponse? completion)

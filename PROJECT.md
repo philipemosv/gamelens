@@ -73,24 +73,26 @@ Initial games: Elden Ring, Hollow Knight, Sekiro, Hades, Dead Cells, Lies of P (
 - Early access counts: Hades and Dead Cells have thousands of reviews before their official release, so each game has a `reviewsSince` date.
 - Game list: `IStoreService/GetAppList` requires a free key. For the six initial games, a static `games.json` is enough.
 
-## 7. Target architecture on AWS (designed, not yet tested)
+## 7. Target architecture on AWS (stages 4-5 built; API and database still designed)
 
 ```
-Browser → CloudFront + S3 (site, suggestions and finished reports)
-        → API Gateway + Lambda (requests an analysis, shows progress)
-             → SQS (requests) → planner Lambda (splits by language and month)
-             → SQS + dead-letter queue → collector Lambda (max. 5 concurrent) → Steam API
-             → S3 (raw data) → SQS → filter + embeddings Lambda (Bedrock, Cohere Embed v4: 96 texts per call)
-             → Aurora Serverless v2 (PostgreSQL + pgvector)
-             → last chunk completed → summary Lambda (theme writer behind IThemeWriter: DeepSeek API; Bedrock as an option)
+Browser → CloudFront + S3 (site and finished reports)                                   [stage 4, built]
+        → API Gateway + Lambda (requests an analysis, shows progress)                     [stage 6]
+             → SQS gamelens-collect + dead-letter queue → collector Lambda (max. 2)      [stage 5, built]
+                  → Steam API: monthly counts + a sample stratified by month → S3 snapshot
+             → SQS gamelens-analyze + dead-letter queue → analyzer Lambda (max. 2)      [stage 5, built]
+                  → embeddings (Bedrock, Cohere Embed v4) + themes (DeepSeek) → report on the site bucket
+             → Aurora Serverless v2 (PostgreSQL + pgvector): jobs, report cache          [stage 6]
 ```
+
+The original per-month planner and "last chunk completed" step were dropped in stage 5: a sample of one game fits in one Lambda (D-040).
 
 Decisions to keep cost down: Lambdas outside a VPC (no NAT Gateway), database through the RDS Data API, database pauses when idle (scales to 0 ACU; resuming takes up to ~15 s, so callers need retry logic), no Redis. Infrastructure in CDK with C#. CloudWatch for logs and metrics.
 
 Open design points (to be settled with the `architect` before the relevant stage):
 
-- **"Last chunk completed" needs a mechanism.** With parallel collectors, two may both think they are last, or none. Options: an atomic counter in the database (`UPDATE ... RETURNING`) or Step Functions. Decide in stage 5.
-- **"Max. 5 concurrent" needs a mechanism.** Lambda reserved concurrency can throttle SQS deliveries and push healthy messages to the dead-letter queue; the SQS event source "maximum concurrency" setting is likely the right one. Verify in the docs in stage 5.
+- **"Last chunk completed":** no longer needed; collection is one message per game (D-040).
+- **Concurrency limit:** SQS event source maximum concurrency (2 per function), not reserved concurrency (D-040).
 - **Cost estimate:** the original guess was US$ 5 to 7 per month with few visits. It is **not yet sourced**. Build a per-service estimate from official prices before stage 3. Embedding ~2.7 million reviews is the biggest risk; filtering and sampling are mandatory.
 - **Theme writer:** DeepSeek API (`deepseek-flash`) behind `IThemeWriter`, decided in stage 3 (D-023). The model id each response reports is recorded. A Bedrock implementation stays an option.
 - **AWS access for humans:** the owner deploys with `aws login` (short-lived console credentials); CI uses GitHub OIDC; the stage 3 IAM user is only for Bedrock (D-028, D-037).
