@@ -15,12 +15,25 @@ namespace GameLens.Analysis;
 [JsonSerializable(typeof(AssignmentsFile))]
 [JsonSerializable(typeof(AnalysisResult))]
 [JsonSerializable(typeof(Review))]
+[JsonSerializable(typeof(EvalFixtureInfo))]
+[JsonSerializable(typeof(EvalThresholds))]
 internal sealed partial class AnalysisJsonContext : JsonSerializerContext;
 
 /// <summary>Type info for reading themes.json outside this assembly.</summary>
 public static class AnalysisJsonPublic
 {
     public static System.Text.Json.Serialization.Metadata.JsonTypeInfo<AnalysisResult> AnalysisResult => AnalysisJson.Context.AnalysisResult;
+
+    /// <summary>eval/thresholds.json (D-052): enums as names, so the file reads "Negative", not 0.</summary>
+    public static EvalThresholds ReadThresholds(string path) =>
+        System.Text.Json.JsonSerializer.Deserialize(File.ReadAllBytes(path), ThresholdsContext.EvalThresholds)
+            ?? throw new InvalidDataException($"{path} is empty.");
+
+    private static readonly AnalysisJsonContext ThresholdsContext = new(new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+        ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+    });
 }
 
 public static class AnalysisJson

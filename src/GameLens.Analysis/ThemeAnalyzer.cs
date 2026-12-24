@@ -11,6 +11,12 @@ public sealed class AnalyzerOptions
 {
     public const string SectionName = "Analyzer";
 
+    /// <summary>
+    /// Whether warnings may quote review words (the copied words of a rejected merged text).
+    /// False where logs are public: the evaluation in CI (D-052).
+    /// </summary>
+    public bool LogReviewExcerpts { get; set; } = true;
+
     /// <summary>Clusters per polarity. More than the 3 published themes, so generic clusters can be dropped.</summary>
     public int Clusters { get; set; } = 10;
 
@@ -208,6 +214,25 @@ public sealed partial class ThemeAnalyzer(
             complaints,
             praise), assignments, themeOrder);
     }
+
+    /// <summary>Embeds the reviews of the sample that the cache lacks (paid): used to build an evaluation fixture.</summary>
+    public Task EmbedAsync(AnalysisPlan plan, AnalysisCache cache, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        return plan.EmbeddingTokens > options.MaxEmbeddingTokensPerRun
+            ? throw new CostLimitExceededException(string.Create(CultureInfo.InvariantCulture,
+                $"{plan.EmbeddingTokens:N0} embedding tokens exceed Analyzer:MaxEmbeddingTokensPerRun ({options.MaxEmbeddingTokensPerRun:N0})."))
+            : EmbedMissingAsync(plan.Sample, cache, cancellationToken);
+    }
+
+    /// <summary>The cached vector of every review of the sample, keyed like the cache; throws if one is missing.</summary>
+    public IReadOnlyList<KeyValuePair<string, float[]>> SampleEmbeddings(ReviewSample sample, AnalysisCache cache) =>
+        [.. All(sample).Select(EmbeddingKey).Distinct(StringComparer.Ordinal).Select(key => cache.TryGetEmbedding(key, out var vector)
+            ? KeyValuePair.Create(key, vector)
+            : throw new InvalidDataException("A review of the sample has no embedding; embed first."))];
+
+    /// <summary>Model and settings of the embeddings: part of every embedding key.</summary>
+    public string EmbeddingModelKey => embeddings.ModelKey;
 
     private async Task EmbedMissingAsync(ReviewSample sample, AnalysisCache cache, CancellationToken cancellationToken)
     {
@@ -485,7 +510,7 @@ public sealed partial class ThemeAnalyzer(
         }
 
         grouping = repaired;
-        var (settled, replaced) = ThemeGroupingValidator.Settle(grouping, request);
+        var (settled, replaced) = ThemeGroupingValidator.Settle(grouping, request, options.LogReviewExcerpts);
         foreach (var problem in replaced)
         {
             LogGroupTextReplaced(request.Polarity, problem);

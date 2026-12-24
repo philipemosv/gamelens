@@ -486,3 +486,7 @@ $RECYCLE.BIN/
 
 # CDK synth output
 cdk.out/
+
+# AI evaluation fixtures hold review text: only the thresholds are committed (D-052).
+eval/*
+!eval/thresholds.json

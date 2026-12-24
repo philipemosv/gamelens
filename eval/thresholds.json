@@ -1,0 +1,24 @@
+{
+  // AI evaluation in CI (D-052). Kappa is the only gate; a polarity without a minimum only reports
+  // until three cold calibration runs set it (lowest observed minus a margin). Fixture files live in
+  // s3://<data bucket>/eval/{appId}/ and are pinned here by SHA-256.
+  "maxUsdPerGame": 0.50,
+  "maxEstimateUsdPerGame": 1.60,
+  "minThemesPerPolarity": 2,
+  "games": [
+    {
+      "appId": 814380,
+      "name": "Sekiro",
+      "fixture": { "sample.json": "pending", "embeddings.jsonl": "pending" },
+      "minKappa": { "Negative": null, "Positive": null },
+      "calibration": []
+    },
+    {
+      "appId": 570,
+      "name": "Dota 2",
+      "fixture": { "sample.json": "pending", "embeddings.jsonl": "pending" },
+      "minKappa": { "Negative": null, "Positive": null },
+      "calibration": []
+    }
+  ]
+}

@@ -24,7 +24,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     /// <summary>Negative topics 0..3 and positive topics 4..7, sized 40/30/20/10. Topics 0 and 4 are generic.</summary>
-    private static ReviewSample Sample()
+    internal static ReviewSample Sample()
     {
         var id = 0;
         List<SampledReview> Make(bool up, int firstTopic) =>
@@ -335,7 +335,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     private static partial Regex TopicPattern();
 
     /// <summary>One direction per topic plus a little per-text noise. Batches of 7, to exercise chunking.</summary>
-    private sealed class FakeEmbeddings : IEmbeddingClient
+    internal sealed class FakeEmbeddings : IEmbeddingClient
     {
         private int _calls;
 
@@ -363,7 +363,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
     }
 
     /// <summary>Labels a review with the candidate whose title names its topic ("Topic 2", "Topics 1 and 2"), else none.</summary>
-    private sealed class FakeClassifier : IThemeClassifier
+    internal sealed class FakeClassifier : IThemeClassifier
     {
         private int _seen;
 
@@ -392,7 +392,7 @@ public sealed partial class ThemeAnalyzerTests : IDisposable
         }
     }
 
-    private sealed class FakeWriter : IThemeWriter
+    internal sealed class FakeWriter : IThemeWriter
     {
         public int Calls { get; private set; }
 

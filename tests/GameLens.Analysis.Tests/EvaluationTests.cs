@@ -112,6 +112,15 @@ public sealed class EvaluationTests : IDisposable
         Assert.NotEmpty(JudgeValidator.Validate(badNumbers, Request));
     }
 
+    [Fact]
+    public void ValidateMissed_Errors_NeverQuoteTheTopicTitle()
+    {
+        // The title may copy a review; errors reach public CI logs (D-052).
+        var copiedTitle = new MissedTopicsAnswer([new("The camera gets stuck behind walls every single time", "Players love the soundtrack.", [3])], "m");
+
+        Assert.All(JudgeValidator.Validate(copiedTitle, Request), e => Assert.DoesNotContain("stuck behind walls", e, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static AnalysisResult Analysis() => new(new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 1), 200, 100, 100, "e", "t",
         [new("camera", "Camera", "The camera fails in small rooms.", 0.5, 50)],
         [new("combat", "Combat", "Combat feels great.", 0.6, 60)]);
@@ -220,7 +229,7 @@ public sealed class EvaluationTests : IDisposable
     }
 
     /// <summary>Agrees with the pipeline: a negative review is about the camera unless it ends with "topic 0.".</summary>
-    private sealed class FakeJudge : IThemeJudge
+    internal sealed class FakeJudge : IThemeJudge
     {
         public int Calls { get; private set; }
 

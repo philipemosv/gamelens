@@ -1,0 +1,105 @@
+name: AI evaluation
+
+# Runs the whole analysis and the LLM judge on frozen review samples (fixtures) and fails when the
+# agreement (Cohen's kappa) drops under the calibrated minimum (D-052). Paid: about US$ 0.10–0.30 a
+# game, so it runs only when the analysis can change, and only after the owner approves the run in
+# the "eval" environment, which also holds the DeepSeek key and the AWS role (both refused elsewhere).
+# Approving a run means having read the diff: the pull request's code runs with the DeepSeek key.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - src/GameLens.Analysis/**
+      - src/GameLens.Core/Analysis/**
+      - src/GameLens.DeepSeek/**
+      - src/GameLens.Analyzer/**
+      - src/GameLens.Bedrock/CohereEmbeddingClient.cs
+      - eval/**
+      - Directory.Packages.props
+      - global.json
+      - .github/workflows/ai-eval.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evaluate:
+    # Never for forks (no secrets anyway) or drafts. Never pull_request_target: that would run
+    # the base branch's workflow with secrets next to untrusted code.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: eval
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [814380, 570]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # Built before any credential exists in the job: build targets of the pull request run without them.
+      - name: Build
+        run: dotnet build src/GameLens.Analyzer --configuration Release
+
+      - name: Check the environment
+        env:
+          BUCKET: ${{ vars.DATA_BUCKET }}
+          ROLE: ${{ vars.EVAL_ROLE_ARN }}
+        run: test -n "$BUCKET" && test -n "$ROLE" || { echo "Set DATA_BUCKET and EVAL_ROLE_ARN in the eval environment"; exit 2; }
+
+      # OpenID Connect: a 1-hour session of a role that can only read s3://<data bucket>/eval/*.
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.EVAL_ROLE_ARN }}
+          role-session-name: gamelens-eval-${{ github.run_id }}
+          aws-region: us-east-2
+
+      # The fixture holds review text: it stays on the runner, never in a log or an artifact.
+      - name: Download the fixture
+        env:
+          BUCKET: ${{ vars.DATA_BUCKET }}
+          APP: ${{ matrix.app }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/fixture"
+          for file in sample.json embeddings.jsonl; do
+            aws s3 cp --only-show-errors "s3://$BUCKET/eval/$APP/$file" "$RUNNER_TEMP/fixture/$file"
+          done
+
+      # Exit codes: 0 pass, 1 kappa under the minimum, 2 configuration or fixture error, 3 inconclusive.
+      - name: Evaluate
+        env:
+          DeepSeek__ApiKey: ${{ secrets.DEEPSEEK_API_KEY_CI }}
+        run: >-
+          dotnet run --project src/GameLens.Analyzer --configuration Release --no-build --
+          --eval-ci --app ${{ matrix.app }} --fixture "$RUNNER_TEMP/fixture" --thresholds eval/thresholds.json --out "$RUNNER_TEMP/eval"
+
+      - name: Job summary
+        if: always()
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          if [ -f "$RUNNER_TEMP/eval/$APP.md" ]; then cat "$RUNNER_TEMP/eval/$APP.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "Commit \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
+
+      # Numbers, theme titles and the judge's missed topics only (EvalReport); never review text.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: eval-${{ matrix.app }}
+          path: ${{ runner.temp }}/eval/${{ matrix.app }}.md
+          retention-days: 30
+          if-no-files-found: ignore
