@@ -105,6 +105,8 @@ public sealed class EvalGateTests : IDisposable
 
         Assert.True(thresholds.MaxUsdPerGame > 0 && thresholds.MaxEstimateUsdPerGame >= thresholds.MaxUsdPerGame);
         Assert.All(thresholds.Games, g => Assert.Equal(EvalFixture.Files.Order(StringComparer.Ordinal), g.Fixture.Keys.Order(StringComparer.Ordinal)));
+        Assert.All(thresholds.Games, g => Assert.Equal([Polarity.Negative, Polarity.Positive], g.MinKappa.Keys.Order()));   // names parse as polarities
+        Assert.All(thresholds.Games, g => Assert.All(g.MinKappa.Values, v => Assert.InRange(v ?? -1, 0.0, 1.0)));   // calibrated: no silent report-only
     }
 
     /// <summary>The CI evaluation runs the local analyzer's settings: they must be production's, or CI tests a configuration nobody runs.</summary>
