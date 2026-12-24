@@ -150,11 +150,11 @@ public sealed class DeepSeekThemeWriter(HttpClient http, DeepSeekOptions options
             return (null, "json missing groups, themes or specific");
         }
 
-        var grouping = new ThemeGrouping(
+        // Structural errors (a theme repeated or left out) are repaired by the analyzer, not retried:
+        // at temperature 0 the retry repeats the same answer (D-050).
+        return (new ThemeGrouping(
             [.. groups.Select(g => new ThemeGroup(g.Themes!, g.Specific!.Value, g.Title?.Trim(), g.Summary?.Trim()))],
-            completion!.Model ?? "unknown");
-        var errors = ThemeGroupingValidator.Validate(grouping, request);
-        return errors.Count == 0 ? (grouping, "") : (null, string.Join("; ", errors));
+            completion!.Model ?? "unknown"), "");
     }
 
     internal static (ThemeDraft? Draft, string Problem) Interpret(ChatResponse? completion, ThemeRequest request)

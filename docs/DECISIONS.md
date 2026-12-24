@@ -411,7 +411,7 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
 - **Fix:** grouping answers are now rejected only for structural errors (a theme missing, repeated or unknown, an empty group), and only those are retried. A merged group whose title or summary breaks the theme text rules (missing, too long, a link, copied words) takes the title and summary of its largest member, which already passed the same rules against its own reviews (the policy for any single theme), and a warning with the copied words is logged. The copy words stay out of exceptions and the job's detail in the database.
 - **Effect on shares:** none by design. Shares come from classifying a sample of reviews against the published text (D-036), so a group shown with its largest theme's text counts the reviews that match that text: the title and the number stay consistent, possibly lower than the merged group would have had.
 - **Rejected:** sending the error back to the model or raising the temperature on retry (more calls, no guarantee); dropping the group (would hide a real topic).
-- **Remaining risk (follow-up):** a structural error (a theme left out) is still retried unchanged at temperature 0, and would fail the analysis the same way. Not seen live yet; the fallback would be to add missing themes as single groups.
+- **Remaining risk (follow-up):** a structural error (a theme left out) is still retried unchanged at temperature 0, and would fail the analysis the same way. Not seen live yet; the fallback would be to add missing themes as single groups. **Seen live and fixed by D-050.**
 - **Same class of bug as D-044:** a deterministic model call retried unchanged. Retries help only for transient failures; a rejected answer at temperature 0 needs a fallback, not a retry.
 
 ## 2026-12-24 · Stage 7
@@ -492,3 +492,18 @@ Minor: a tap on the chart selects the month under the finger (`pointerdown`); ye
   - a dimension per game or outcome (one billed metric per value);
   - Lambda run time as "analysis seconds" (already the free `Duration`);
   - the dashboard in the pipeline stack (needs two exports from the site stack).
+
+### D-050: A grouping with a repeated or missing theme is repaired, not rejected
+- **Seen live (Path of Exile 2, 2026-12-24):** the grouping answer for one polarity listed theme 4 in two groups. The validator rejected it as a structural error, the writer asked again, and at temperature 0 DeepSeek repeated the same answer 3 times. The whole analysis failed after US$ 0.063 of paid calls (embeddings and theme names stayed cached). This was the remaining risk of D-047. The new metrics showed it at once: `AnswersRejected` 3, `JobsFailed` 1.
+- **Decision (owner):** structural errors are repaired deterministically, with no retry:
+  - empty groups are dropped;
+  - a theme listed more than once stays in the first specific group that lists it, so a theme the model also called specific is never hidden as generic;
+  - a theme left out becomes a specific group of its own;
+  - an index that does not exist means the answer misread the numbering (1-based, say), so none of its groups is trusted and every theme stands alone, unmerged. The same happens with an answer with no groups. Naming already dropped generic clusters, so this only loses merges, and every theme is logged as missing;
+  - a group left with one member is published with that member's own text (which passed the theme rules); a group that still merges two or more keeps its text, and `Settle` checks it (D-047).
+- **Why it is safe:** grouping only merges similar names. The worst a repair does is leave two similar themes unmerged, or keep a merged title that also described the theme moved away. Each repair is logged as a warning.
+- **Cache:** the answer is cached as the model gave it, and the repair runs again on every read (it is deterministic). No prompt change, so cached groupings stay valid.
+- **Saves:** the 2 retries that could only repeat the same answer.
+- **Fixed before the PR (`reviewer`):** the first version kept a repeated theme wherever it first appeared, so a theme listed in a generic group and then in a specific one would have been hidden; and it dropped unknown indexes but trusted the rest of a misnumbered answer, merging the wrong pair.
+- **Rejected:** retrying with the error in the prompt (more calls, may fail again, invalidates the cache); keeping a repeated theme in its largest group (needs a rule for ties and gains little).
+
