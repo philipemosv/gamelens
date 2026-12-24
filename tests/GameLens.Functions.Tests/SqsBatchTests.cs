@@ -50,4 +50,35 @@ public sealed class SqsBatchTests
         Assert.False(FunctionHost.IsTerminal(new HttpRequestException("503")));
         Assert.False(FunctionHost.IsTerminal(new OperationCanceledException()));
     }
+
+    private static SQSEvent Received(int count) => new()
+    {
+        Records = [new SQSEvent.SQSMessage { MessageId = "m", Body = "m", Attributes = new() { ["ApproximateReceiveCount"] = count.ToString(System.Globalization.CultureInfo.InvariantCulture) } }],
+    };
+
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    public async Task Process_FailureOnTheLastAllowedReceive_GivesUpTheJob(int receive, bool givenUp)
+    {
+        var gaveUp = false;
+
+        await SqsBatch.ProcessAsync(Received(receive), TimeSpan.FromMinutes(5), (_, _) => throw new HttpRequestException("503"),
+            NullLogger.Instance, maxReceiveCount: 3, onGiveUp: _ =>
+            {
+                gaveUp = true;
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(givenUp, gaveUp);
+    }
+
+    [Fact]
+    public async Task Process_GiveUpFails_StillReportsTheMessage()
+    {
+        var response = await SqsBatch.ProcessAsync(Received(3), TimeSpan.FromMinutes(5), (_, _) => throw new HttpRequestException("503"),
+            NullLogger.Instance, maxReceiveCount: 3, onGiveUp: _ => throw new InvalidOperationException("database down"));
+
+        Assert.Equal(["m"], response.BatchItemFailures.Select(f => f.ItemIdentifier));
+    }
 }

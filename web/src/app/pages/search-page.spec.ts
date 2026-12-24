@@ -39,7 +39,7 @@ describe('SearchPage', () => {
     await fixture.whenStable();
     (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[role=option]')!.click();
 
-    expect(navigate).toHaveBeenCalledWith(['/games', 1145360]);
+    expect(navigate).toHaveBeenCalledWith(['/games', 1145360], { state: { name: 'Hades' } });
   });
 
   it('shows an error when the game list cannot be loaded', async () => {

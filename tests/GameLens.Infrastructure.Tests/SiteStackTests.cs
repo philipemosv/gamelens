@@ -10,11 +10,8 @@ namespace GameLens.Infrastructure.Tests;
 
 public sealed class SiteStackTests
 {
-    private static readonly Lazy<Template> Site = new(() =>
-    {
-        var app = new App();
-        return Template.FromStack(new SiteStack(app, "Site", new StackProps { Env = new Amazon.CDK.Environment { Account = "111122223333", Region = "us-east-2" } }));
-    });
+    private static readonly Lazy<Template> Site = new(() => TestStacks.Site);
+    private static readonly string[] GetHead = ["GET", "HEAD"];
 
     private static Dictionary<string, object> Props(params (string Key, object Value)[] items) => items.ToDictionary(i => i.Key, i => i.Value);
 
@@ -92,7 +89,7 @@ public sealed class SiteStackTests
     [Fact]
     public void DeployRole_CanOnlyUploadOutsideDataAndInvalidate()
     {
-        var granted = Statements("AWS::IAM::Policy")
+        var granted = Statements("AWS::IAM::Policy", role: "GitHubDeploy")
             .SelectMany(st => Actions(st).Select(a => $"{st.GetProperty("Effect").GetString()} {a} on {Resource(st)}"))
             .Order(StringComparer.Ordinal)
             .ToList();
@@ -105,24 +102,23 @@ public sealed class SiteStackTests
             "Deny s3:PutObject on SiteBucket397A1860/data/*",
         ], granted);
 
-        var role = Single("AWS::IAM::Role").GetProperty("Properties");
+        var role = Resources("AWS::IAM::Role").Single(r => r.GetProperty("Properties").TryGetProperty("RoleName", out var n) && n.GetString() == "gamelens-github-deploy")
+            .GetProperty("Properties");
         Assert.False(role.TryGetProperty("ManagedPolicyArns", out _));
         Assert.False(role.TryGetProperty("Policies", out _));
     }
 
-    private static JsonElement Single(string type)
+    private static List<JsonElement> Resources(string type)
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(Site.Value.FindResources(type)));
-        return doc.RootElement.EnumerateObject().Single().Value.Clone();
+        return [.. doc.RootElement.EnumerateObject().Select(p => p.Value.Clone())];
     }
 
-    private static List<JsonElement> Statements(string type)
-    {
-        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(Site.Value.FindResources(type)));
-        return [.. doc.RootElement.EnumerateObject()
-            .SelectMany(p => p.Value.GetProperty("Properties").GetProperty("PolicyDocument").GetProperty("Statement").EnumerateArray())
-            .Select(st => st.Clone())];
-    }
+    /// <param name="role">Only policies attached to a role whose logical id contains this.</param>
+    private static List<JsonElement> Statements(string type, string? role = null) =>
+        [.. Resources(type)
+            .Where(r => role is null || r.GetProperty("Properties").GetProperty("Roles").GetRawText().Contains(role, StringComparison.Ordinal))
+            .SelectMany(r => r.GetProperty("Properties").GetProperty("PolicyDocument").GetProperty("Statement").EnumerateArray())];
 
     private static IEnumerable<string> Actions(JsonElement statement) =>
         statement.GetProperty("Action") is { ValueKind: JsonValueKind.Array } many
@@ -133,9 +129,106 @@ public sealed class SiteStackTests
     private static string Resource(JsonElement statement)
     {
         var raw = statement.GetProperty("Resource").GetRawText();
-        var ids = System.Text.RegularExpressions.Regex.Matches(raw, @"(Site[A-Za-z0-9]+|distribution/|/data/\*|/\*)")
+        var ids = System.Text.RegularExpressions.Regex.Matches(raw, @"(Site[A-Za-z0-9]+|distribution/|/data/[a-z]+/\*|/data/\*|/\*)")
             .Select(m => m.Value).ToList();
         return string.Concat(ids);
+    }
+
+    [Fact]
+    public void Distribution_SendsApiToApiGateway_Uncached_WithEveryMethod()
+    {
+        var api = Match.ObjectLike(Props(
+            ("PathPattern", "/api/*"),
+            ("ViewerProtocolPolicy", "https-only"),
+            ("AllowedMethods", Match.ArrayWith(["POST"])),
+            ("CachePolicyId", "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"),            // Managed-CachingDisabled
+            ("OriginRequestPolicyId", "b689b0a8-53d0-40ab-baf2-68738e2966ac")));   // Managed-AllViewerExceptHostHeader
+        Site.Value.HasResourceProperties("AWS::CloudFront::Distribution", Props(("DistributionConfig", Match.ObjectLike(Props(
+            ("CacheBehaviors", Match.ArrayWith([api])))))));
+    }
+
+    [Fact]
+    public void Distribution_ServesSteamThumbnails_ThroughTheAllowlist()
+    {
+        var thumbnails = Match.ObjectLike(Props(
+            ("PathPattern", "/store_item_assets/*"),
+            ("AllowedMethods", GetHead),
+            ("FunctionAssociations", Match.ArrayWith([Match.ObjectLike(Props(("EventType", "viewer-request")))]))));
+        Site.Value.HasResourceProperties("AWS::CloudFront::Distribution", Props(("DistributionConfig", Match.ObjectLike(Props(
+            ("CacheBehaviors", Match.ArrayWith([thumbnails])),
+            ("Origins", Match.ArrayWith([Match.ObjectLike(Props(("DomainName", "shared.akamai.steamstatic.com")))])))))));
+    }
+
+    [Fact]
+    public void Api_HasOneRoute_AndAStageThrottle()
+    {
+        Site.Value.ResourceCountIs("AWS::ApiGatewayV2::Route", 1);
+        Site.Value.HasResourceProperties("AWS::ApiGatewayV2::Route", Props(("RouteKey", "POST /api/analyses")));
+        Site.Value.HasResourceProperties("AWS::ApiGatewayV2::Stage", Props(
+            ("StageName", "$default"),
+            ("DefaultRouteSettings", Match.ObjectLike(Props(("ThrottlingRateLimit", 1), ("ThrottlingBurstLimit", 5))))));
+    }
+
+    [Fact]
+    public void ApiFunction_HasReservedConcurrency_AndATimeoutBelowTheGateway()
+    {
+        Site.Value.HasResourceProperties("AWS::Lambda::Function", Props(
+            ("FunctionName", "gamelens-api"), ("Timeout", 25), ("ReservedConcurrentExecutions", 5), ("Runtime", "dotnet10")));
+    }
+
+    [Fact]
+    public void ApiFunction_CanOnlyReadReports_WriteStatus_QueueOneGame_AndCallTheDatabase()
+    {
+        var granted = Statements("AWS::IAM::Policy", role: "ApiServiceRole")
+            .SelectMany(st => Actions(st).Select(a => $"{a} on {ApiResource(st)}"))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.Equal(
+        [
+            "rds-data:ExecuteStatement on cluster",
+            "s3:GetObject on SiteBucket397A1860/data/reports/*",
+            "s3:ListBucket on SiteBucket397A1860",
+            "s3:PutObject on SiteBucket397A1860/data/status/*",
+            "secretsmanager:GetSecretValue on secret",
+            "sqs:SendMessage on gamelens-collect",
+        ], granted);
+
+        static string ApiResource(JsonElement st)
+        {
+            var raw = st.GetProperty("Resource").GetRawText();
+            return raw.Contains(":cluster:", StringComparison.Ordinal) ? "cluster"
+                : raw.Contains("DatabaseSecret", StringComparison.Ordinal) ? "secret"
+                : raw.Contains("gamelens-collect", StringComparison.Ordinal) ? "gamelens-collect"
+                : Resource(st);
+        }
+    }
+
+    [Theory]
+    [InlineData("/store_item_assets/steam/apps/504230/capsule_231x87.jpg", "pass")]
+    [InlineData("/store_item_assets/steam/apps/504230/header.jpg", "403")]
+    [InlineData("/store_item_assets/steam/apps/abc/capsule_231x87.jpg", "403")]
+    [InlineData("/store_item_assets/steam/apps/504230/capsule_231x87.jpg/../../x", "403")]
+    [InlineData("/store_item_assets/other/file.js", "403")]
+    public void ThumbnailFunction_PassesOnlyCapsules(string uri, string expected)
+    {
+        var output = RunFunction(SiteStack.ReadFunction("thumbnail-allowlist.js"),
+            $"var r = handler({{request:{{uri:{JsonSerializer.Serialize(uri)}, querystring:{{a:{{value:'1'}}}}}}}});"
+            + "process.stdout.write(r.statusCode ? String(r.statusCode) : (Object.keys(r.querystring).length === 0 ? 'pass' : 'querystring kept'));");
+
+        Assert.Equal(expected, output);
+    }
+
+    private static string RunFunction(string source, string call)
+    {
+        // Runs the real function file in Node (the CDK library already needs Node).
+        var start = new ProcessStartInfo("node") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false };
+        using var node = Process.Start(start)!;
+        node.StandardInput.Write(source + "\n" + call);
+        node.StandardInput.Close();
+        var output = node.StandardOutput.ReadToEnd();
+        node.WaitForExit();
+        return output;
     }
 
     [Theory]
@@ -149,15 +242,7 @@ public sealed class SiteStackTests
     [InlineData("/media/inter-400.woff2", "/media/inter-400.woff2")]
     public void RewriteFunction_SendsRoutesToIndex_AndFilesToS3(string uri, string expected)
     {
-        // Runs the real function file in Node (the CDK library already needs Node).
-        var script = SiteStack.ReadRewriteFunction()
-            + $"\nprocess.stdout.write(handler({{request:{{uri:{JsonSerializer.Serialize(uri)}}}}}).uri);";
-        var start = new ProcessStartInfo("node") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false };
-        using var node = Process.Start(start)!;
-        node.StandardInput.Write(script);
-        node.StandardInput.Close();
-        var output = node.StandardOutput.ReadToEnd();
-        node.WaitForExit();
+        var output = RunFunction(SiteStack.ReadRewriteFunction(), $"process.stdout.write(handler({{request:{{uri:{JsonSerializer.Serialize(uri)}}}}}).uri);");
 
         Assert.Equal(expected, output);
     }

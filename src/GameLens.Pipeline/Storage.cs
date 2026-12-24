@@ -28,6 +28,9 @@ public interface IObjectStore
     Task<bool> DownloadAsync(string key, string path, CancellationToken cancellationToken);
 
     Task UploadAsync(string path, string key, ObjectHeaders headers, CancellationToken cancellationToken);
+
+    /// <summary>Keys that do not exist are ignored.</summary>
+    Task DeleteAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
 }
 
 public interface IAnalyzeSender
@@ -43,6 +46,9 @@ public static class StorageKeys
 
     /// <summary>Same cache as the reports CI used to upload: CloudFront and browsers keep them at most a minute.</summary>
     public static readonly ObjectHeaders PublicJson = new("application/json", "public, max-age=60");
+
+    /// <summary>Polled every few seconds by open pages: a stale answer must not last long.</summary>
+    public static readonly ObjectHeaders StatusJson = new("application/json", "public, max-age=5");
 
     public static string Snapshot(uint appId, string requestId) => $"snapshots/{appId}/{requestId}/";
 
@@ -64,4 +70,6 @@ public static class StorageKeys
     public static string SiteReport(uint appId) => "data/" + ReportBuilder.ReportPath(appId);
 
     public const string SiteIndex = "data/games.json";
+
+    public static string SiteStatus(uint appId) => $"data/status/{appId}.json";
 }

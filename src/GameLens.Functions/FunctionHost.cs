@@ -1,5 +1,6 @@
 using Amazon;
 using Amazon.BedrockRuntime;
+using Amazon.RDSDataService;
 using Amazon.S3;
 using Amazon.SimpleSystemsManagement;
 using Amazon.SimpleSystemsManagement.Model;
@@ -9,6 +10,8 @@ using GameLens.Analysis;
 using GameLens.Bedrock;
 using GameLens.Core.Games;
 using GameLens.Core.Reviews;
+using GameLens.Core.Steam;
+using GameLens.Database;
 using GameLens.DeepSeek;
 using GameLens.Pipeline;
 using GameLens.Steam;
@@ -32,10 +35,26 @@ internal static class FunctionHost
     public const string SiteBucketVariable = "GAMELENS_SITE_BUCKET";
     public const string AnalyzeQueueVariable = "GAMELENS_ANALYZE_QUEUE_URL";
     public const string DeepSeekKeyVariable = "GAMELENS_DEEPSEEK_KEY_PARAMETER";
+    public const string SteamKeyVariable = "GAMELENS_STEAM_KEY_PARAMETER";
+    public const string CollectQueueVariable = "GAMELENS_COLLECT_QUEUE_URL";
+    public const string ClusterArnVariable = "GAMELENS_DB_CLUSTER_ARN";
+    public const string SecretArnVariable = "GAMELENS_DB_SECRET_ARN";
+    public const string DatabaseNameVariable = "GAMELENS_DB_NAME";
+    public const string MaxReceiveCountVariable = "GAMELENS_MAX_RECEIVE_COUNT";
+
+    /// <summary>Queue workers can wait for a resuming database: a long resume after a day asleep takes 30 s or more.</summary>
+    private static readonly TimeSpan WorkerResumeBudget = TimeSpan.FromSeconds(60);
+
+    /// <summary>Below the API's 25 s timeout (itself below API Gateway's and CloudFront's 30 s): then the page is told "starting".</summary>
+    private static readonly TimeSpan ApiResumeBudget = TimeSpan.FromSeconds(18);
+
+    /// <summary>Receives allowed by the function's queue (0 when unset: never "last attempt").</summary>
+    public static int MaxReceiveCount =>
+        int.TryParse(Environment.GetEnvironmentVariable(MaxReceiveCountVariable), System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0;
 
     public static IHost BuildCollector()
     {
-        var builder = CreateBuilder();
+        var builder = CreateBuilder(WorkerResumeBudget, withProgress: true);
         var services = builder.Services;
         services.AddSteamReviewClient();
         services.AddOptions<SteamOptions>().Bind(builder.Configuration.GetSection(SteamOptions.SectionName));
@@ -54,18 +73,9 @@ internal static class FunctionHost
 
     public static async Task<IHost> BuildAnalyzerAsync()
     {
-        var builder = CreateBuilder();
+        var builder = CreateBuilder(WorkerResumeBudget, withProgress: true);
         var services = builder.Services;
-
-        // Read once per container from SSM Parameter Store (SecureString, decrypted with the
-        // AWS-managed key). The value is never logged or written anywhere.
-        using (var ssm = new AmazonSimpleSystemsManagementClient())
-        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
-        {
-            var parameter = await ssm.GetParameterAsync(new GetParameterRequest { Name = Required(DeepSeekKeyVariable), WithDecryption = true }, timeout.Token)
-                .ConfigureAwait(false);
-            builder.Configuration["DeepSeek:ApiKey"] = parameter.Parameter.Value;
-        }
+        builder.Configuration["DeepSeek:ApiKey"] = await ReadSecureParameterAsync(Required(DeepSeekKeyVariable)).ConfigureAwait(false);
 
         services.AddOptions<DeepSeekOptions>().Bind(builder.Configuration.GetSection(DeepSeekOptions.SectionName))
             .Validate(o => o.MaxAttempts is >= 1 and <= 5, "DeepSeek:MaxAttempts must be between 1 and 5.")
@@ -93,13 +103,65 @@ internal static class FunctionHost
                 MaxErrorRetry = 8,
             }))));
         services.AddSingleton<ThemeAnalyzer>();
-        services.AddKeyedSingleton<IObjectStore>(SiteStore, (sp, _) => new S3ObjectStore(sp.GetRequiredService<IAmazonS3>(), Required(SiteBucketVariable)));
+        services.AddSingleton<IEmbeddingStore>(sp => new PostgresEmbeddingStore(sp.GetRequiredService<IDataApi>()));
         services.AddSingleton(sp => new ReportPublisher(sp.GetRequiredKeyedService<IObjectStore>(SiteStore), sp.GetRequiredService<PipelineOptions>(),
             sp.GetRequiredService<ILogger<ReportPublisher>>()));
         services.AddSingleton(sp => new AnalyzeJob(sp.GetRequiredKeyedService<IObjectStore>(DataStore), sp.GetRequiredService<ThemeAnalyzer>(),
             sp.GetRequiredService<ReportPublisher>(), sp.GetRequiredService<AnalyzerOptions>(), sp.GetRequiredService<PipelineOptions>(),
-            sp.GetRequiredService<DeepSeekOptions>().MaxAttempts, Path.GetTempPath(), sp.GetRequiredService<ILogger<AnalyzeJob>>()));
+            sp.GetRequiredService<DeepSeekOptions>().MaxAttempts, Path.GetTempPath(), sp.GetRequiredService<ILogger<AnalyzeJob>>(),
+            sp.GetRequiredService<IEmbeddingStore>()));
         return builder.Build();
+    }
+
+    /// <summary>POST /api/analyses: reads the site bucket, writes status files, one database call, one SQS message.</summary>
+    public static IHost BuildApi()
+    {
+        var builder = CreateBuilder(ApiResumeBudget, withProgress: true);
+        var services = builder.Services;
+        services.AddOptions<RequestOptions>().Bind(builder.Configuration.GetSection(RequestOptions.SectionName))
+            .Validate(o => o.DailyLimit >= 1 && o.MonthlyLimit >= o.DailyLimit, "Requests limits out of range.")
+            .Validate(o => o.FreshFor > TimeSpan.Zero && o.StaleAfter >= TimeSpan.FromHours(10), "Requests:StaleAfter must outlive every queue retry (10 h).")
+            .ValidateOnStart();
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<RequestOptions>>().Value);
+        services.AddSingleton<IAmazonSQS>(_ => new AmazonSQSClient());
+        services.AddSingleton<ICollectSender>(sp => new SqsCollectSender(sp.GetRequiredService<IAmazonSQS>(), Required(CollectQueueVariable)));
+        services.AddSingleton(sp => new AnalysisRequests(sp.GetRequiredKeyedService<IObjectStore>(SiteStore), sp.GetRequiredService<IJobStore>(),
+            sp.GetRequiredService<JobProgress>(), sp.GetRequiredService<ICollectSender>(), sp.GetRequiredService<RequestOptions>(),
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AnalysisRequests>>()));
+        return builder.Build();
+    }
+
+    /// <summary>Weekly catalog import: Steam (with the owner's Web API key) → database and search shards.</summary>
+    public static async Task<IHost> BuildImporterAsync()
+    {
+        var builder = CreateBuilder(WorkerResumeBudget, withProgress: false);
+        var services = builder.Services;
+        var key = await ReadSecureParameterAsync(Required(SteamKeyVariable)).ConfigureAwait(false);
+
+        // No HttpClient logging: the key is in the query string, and the default handlers log URLs.
+        services.AddHttpClient(nameof(SteamAppListClient), http =>
+        {
+            http.BaseAddress = new Uri("https://api.steampowered.com/");
+            http.Timeout = TimeSpan.FromSeconds(60);
+        }).RemoveAllLoggers();
+        services.AddSingleton<ISteamAppList>(sp => new SteamAppListClient(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(SteamAppListClient)), key, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<ICatalogStore>(sp => new PostgresCatalogStore(sp.GetRequiredService<IDataApi>()));
+        services.AddSingleton(sp => new CatalogImportJob(sp.GetRequiredService<ISteamAppList>(), sp.GetRequiredService<ICatalogStore>(),
+            sp.GetRequiredKeyedService<IObjectStore>(SiteStore), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<CatalogImportJob>>()));
+        return builder.Build();
+    }
+
+    /// <summary>
+    /// Read once per container from SSM Parameter Store (SecureString, decrypted with the
+    /// AWS-managed key). The value is never logged or written anywhere.
+    /// </summary>
+    private static async Task<string> ReadSecureParameterAsync(string name)
+    {
+        using var ssm = new AmazonSimpleSystemsManagementClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var parameter = await ssm.GetParameterAsync(new GetParameterRequest { Name = name, WithDecryption = true }, timeout.Token).ConfigureAwait(false);
+        return parameter.Parameter.Value;
     }
 
     /// <summary>
@@ -111,7 +173,7 @@ internal static class FunctionHost
     private const string DataStore = "data";
     private const string SiteStore = "site";
 
-    private static HostApplicationBuilder CreateBuilder()
+    private static HostApplicationBuilder CreateBuilder(TimeSpan resumeBudget, bool withProgress)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { ContentRootPath = AppContext.BaseDirectory });
         builder.Configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json"), optional: false);
@@ -135,8 +197,20 @@ internal static class FunctionHost
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<AnalyzerOptions>>().Value);
         services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client());
         services.AddKeyedSingleton<IObjectStore>(DataStore, (sp, _) => new S3ObjectStore(sp.GetRequiredService<IAmazonS3>(), Required(DataBucketVariable)));
+        services.AddKeyedSingleton<IObjectStore>(SiteStore, (sp, _) => new S3ObjectStore(sp.GetRequiredService<IAmazonS3>(), Required(SiteBucketVariable)));
+
+        // The database, through the Data API (D-043). Created lazily: nothing here calls it, so a
+        // cold start never wakes the database by itself.
+        services.AddSingleton<IAmazonRDSDataService>(_ => new AmazonRDSDataServiceClient());
+        services.AddSingleton<IDataApi>(sp => new RdsDataApi(sp.GetRequiredService<IAmazonRDSDataService>(),
+            new DataApiTarget(Required(ClusterArnVariable), Required(SecretArnVariable), Required(DatabaseNameVariable)),
+            resumeBudget, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<RdsDataApi>>()));
+        services.AddSingleton<IJobStore>(sp => new PostgresJobStore(sp.GetRequiredService<IDataApi>()));
+        services.AddSingleton(sp => new JobProgress(sp.GetRequiredService<IJobStore>(), sp.GetRequiredKeyedService<IObjectStore>(SiteStore),
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<JobProgress>>()));
         services.AddSingleton(sp => new StageRunner(sp.GetRequiredKeyedService<IObjectStore>(DataStore), IsTerminal,
-            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<StageRunner>>()));
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<StageRunner>>(),
+            withProgress ? sp.GetRequiredService<JobProgress>() : null));
         return builder;
     }
 
@@ -144,4 +218,13 @@ internal static class FunctionHost
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } value
             ? value
             : throw new InvalidOperationException($"Environment variable {variable} is not set.");
+
+    /// <summary>Longest wait for closing a job whose retries ran out: inside the 30 s deadline margin, even if the database must resume.</summary>
+    public static readonly TimeSpan GiveUpTimeout = TimeSpan.FromSeconds(20);
+
+    public static async Task GiveUpAsync(JobProgress progress, string requestId, uint appId)
+    {
+        using var bounded = new CancellationTokenSource(GiveUpTimeout);
+        await progress.MoveAsync(requestId, appId, JobState.Failed, "Retries exhausted.", bounded.Token).ConfigureAwait(false);
+    }
 }

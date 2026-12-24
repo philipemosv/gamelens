@@ -5,9 +5,11 @@
     <Project Path="src/GameLens.Bedrock/GameLens.Bedrock.csproj" />
     <Project Path="src/GameLens.Collector/GameLens.Collector.csproj" />
     <Project Path="src/GameLens.Core/GameLens.Core.csproj" />
+    <Project Path="src/GameLens.Database/GameLens.Database.csproj" />
     <Project Path="src/GameLens.DeepSeek/GameLens.DeepSeek.csproj" />
     <Project Path="src/GameLens.Functions/GameLens.Functions.csproj" />
     <Project Path="src/GameLens.Infrastructure/GameLens.Infrastructure.csproj" />
+    <Project Path="src/GameLens.Migrate/GameLens.Migrate.csproj" />
     <Project Path="src/GameLens.Pipeline/GameLens.Pipeline.csproj" />
     <Project Path="src/GameLens.Publisher/GameLens.Publisher.csproj" />
     <Project Path="src/GameLens.Publishing/GameLens.Publishing.csproj" />
@@ -18,6 +20,7 @@
     <Project Path="tests/GameLens.Analysis.Tests/GameLens.Analysis.Tests.csproj" />
     <Project Path="tests/GameLens.Collector.Tests/GameLens.Collector.Tests.csproj" />
     <Project Path="tests/GameLens.Core.Tests/GameLens.Core.Tests.csproj" />
+    <Project Path="tests/GameLens.Database.Tests/GameLens.Database.Tests.csproj" />
     <Project Path="tests/GameLens.Functions.Tests/GameLens.Functions.Tests.csproj" />
     <Project Path="tests/GameLens.Infrastructure.Tests/GameLens.Infrastructure.Tests.csproj" />
     <Project Path="tests/GameLens.Pipeline.Tests/GameLens.Pipeline.Tests.csproj" />

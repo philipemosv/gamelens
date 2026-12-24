@@ -23,8 +23,17 @@ internal sealed class InMemoryObjectStore : IObjectStore
     public Task<StoredObject?> GetAsync(string key, CancellationToken cancellationToken) =>
         Task.FromResult(Objects.TryGetValue(key, out var o) ? new StoredObject(o.Content, o.ETag) : null);
 
+    /// <summary>How many next plain puts fail, as if S3 were unreachable.</summary>
+    public int FailPuts { get; set; }
+
     public Task PutAsync(string key, byte[] content, ObjectHeaders headers, CancellationToken cancellationToken)
     {
+        if (FailPuts > 0)
+        {
+            FailPuts--;
+            throw new HttpRequestException("S3 unreachable");
+        }
+
         Objects[key] = (content, NextETag(), headers);
         return Task.CompletedTask;
     }
@@ -61,6 +70,16 @@ internal sealed class InMemoryObjectStore : IObjectStore
 
     public async Task UploadAsync(string path, string key, ObjectHeaders headers, CancellationToken cancellationToken) =>
         Objects[key] = (await File.ReadAllBytesAsync(path, cancellationToken), NextETag(), headers);
+
+    public Task DeleteAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken)
+    {
+        foreach (var key in keys)
+        {
+            Objects.TryRemove(key, out _);
+        }
+
+        return Task.CompletedTask;
+    }
 
     private string NextETag() => "\"" + Interlocked.Increment(ref _version).ToString(CultureInfo.InvariantCulture) + "\"";
 }

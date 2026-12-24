@@ -14,6 +14,7 @@ namespace GameLens.Pipeline;
 /// cached by content hash in the data bucket, and publishing overwrites.
 /// </summary>
 /// <param name="workRoot">Local scratch space (Lambda: /tmp). Cleared per request.</param>
+/// <param name="embeddingStore">Shared embeddings (pgvector). Without it they stay in cache/{appId}/embeddings.jsonl.</param>
 public sealed partial class AnalyzeJob(
     IObjectStore data,
     ThemeAnalyzer analyzer,
@@ -22,7 +23,8 @@ public sealed partial class AnalyzeJob(
     PipelineOptions options,
     int writerAttempts,
     string workRoot,
-    ILogger<AnalyzeJob> logger)
+    ILogger<AnalyzeJob> logger,
+    IEmbeddingStore? embeddingStore = null)
 {
     /// <summary>Time left to save paid results after the deadline token fires (the Lambda keeps 30 s spare).</summary>
     private static readonly TimeSpan SaveTimeout = TimeSpan.FromSeconds(25);
@@ -80,8 +82,9 @@ public sealed partial class AnalyzeJob(
         {
             var cacheFiles = await DownloadCacheAsync(request.AppId, work, cancellationToken).ConfigureAwait(false);
             AnalysisOutcome outcome;
-            using (var cache = new AnalysisCache(work))
+            using (var cache = new AnalysisCache(work, embeddingStore))
             {
+                await cache.PreloadEmbeddingsAsync(analyzer.EmbeddingKeys(sample), cancellationToken).ConfigureAwait(false);
                 var plan = analyzer.Plan(sample, cache, writerAttempts);
                 LogPlan(game.Name, plan.ReviewsToEmbed, plan.EstimatedUsd);
                 if (plan.EstimatedUsd > options.MaxUsdPerRun)

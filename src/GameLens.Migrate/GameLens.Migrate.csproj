@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.CloudFormation" />
+    <!-- Lets the SDK use credentials from `aws login` (the owner's short-lived console session). -->
+    <PackageReference Include="AWSSDK.Signin" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GameLens.Database\GameLens.Database.csproj" />
+  </ItemGroup>
+
+</Project>

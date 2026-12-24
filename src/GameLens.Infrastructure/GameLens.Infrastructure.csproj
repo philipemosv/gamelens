@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="spa-rewrite.js" LogicalName="spa-rewrite.js" />
+    <EmbeddedResource Include="thumbnail-allowlist.js" LogicalName="thumbnail-allowlist.js" />
   </ItemGroup>
 
   <ItemGroup>
