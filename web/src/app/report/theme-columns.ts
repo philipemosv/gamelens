@@ -4,22 +4,25 @@ import { Report, Theme } from '../data/contract';
 import { formatDate, formatInteger, formatShare } from '../shared/format';
 
 /**
- * "Complaints" and "Praise", three themes each. Theme text will come from an LLM (stage 3):
- * it is rendered with interpolation only, never innerHTML.
+ * The three main topics of negative and of positive reviews. Named by the review's verdict, not
+ * "Complaints" and "Praise": a review that recommends the game can be mostly a warning ("best
+ * game ever, most toxic community"), and the theme says what it is about (D-045). Theme text
+ * comes from an LLM: rendered with interpolation only, never innerHTML.
  */
 @Component({
   selector: 'app-theme-columns',
   template: `
     @if (report().analysis === null) {
       <p class="notice" role="note">
-        <strong>Partial report.</strong> What players complain about and praise has not been
-        analysed yet. The totals and the chart are complete up to {{ date(report().asOf) }}.
+        <strong>Partial report.</strong> The topics of the reviews have not been analysed yet. The
+        totals and the chart are complete up to {{ date(report().asOf) }}.
       </p>
     }
     <div class="columns">
       @for (column of columns(); track column.title) {
         <section [attr.aria-labelledby]="column.id">
           <h2 [id]="column.id">{{ column.title }}</h2>
+          <p class="lead">{{ column.lead }}</p>
           @if (column.themes.length > 0) {
             <ol>
               @for (theme of column.themes.slice(0, 3); track theme.id) {
@@ -65,7 +68,10 @@ import { formatDate, formatInteger, formatShare } from '../shared/format';
     }
     h2 {
       font-size: 1.25rem;
-      margin-bottom: 12px;
+    }
+    .lead {
+      margin: 2px 0 14px;
+      font-size: 0.875rem;
     }
     ol {
       margin: 0;
@@ -101,12 +107,19 @@ export class ThemeColumns {
 
   protected columns = () => [
     {
-      id: 'complaints-title',
-      title: 'Complaints',
+      id: 'negative-title',
+      title: 'In negative reviews',
+      lead: "What players talk about most when they don't recommend the game.",
       polarity: 'negative',
       themes: this.report().complaints,
     },
-    { id: 'praise-title', title: 'Praise', polarity: 'positive', themes: this.report().praise },
+    {
+      id: 'positive-title',
+      title: 'In positive reviews',
+      lead: 'What players talk about most when they recommend the game.',
+      polarity: 'positive',
+      themes: this.report().praise,
+    },
   ];
 
   protected share = (theme: Theme, polarity: string) => formatShare(theme.share, polarity);

@@ -11,7 +11,9 @@ import { GameSearch, Suggestion } from '../search/game-search';
   template: `
     <section class="hero">
       <h1>What do players think?</h1>
-      <p>Search any Steam game to see what players complain about and praise in their reviews.</p>
+      <p>
+        Search any Steam game to see what players talk about in its positive and negative reviews.
+      </p>
       @if (games(); as list) {
         <app-game-search [games]="list" (selected)="open($event)" />
       } @else if (error()) {
