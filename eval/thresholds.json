@@ -9,14 +9,20 @@
     {
       "appId": 814380,
       "name": "Sekiro",
-      "fixture": { "sample.json": "pending", "embeddings.jsonl": "pending" },
+      "fixture": {
+        "sample.json": "af6599a4734ea9ba35e34dda7266d44c1420c8cb4d86dae82be825cd98c12ed2",
+        "embeddings.jsonl": "ac6e2e07d44bee914e865e0a200e86412906bba498dc175e3d9a353fdfb7c618"
+      },
       "minKappa": { "Negative": null, "Positive": null },
       "calibration": []
     },
     {
       "appId": 570,
       "name": "Dota 2",
-      "fixture": { "sample.json": "pending", "embeddings.jsonl": "pending" },
+      "fixture": {
+        "sample.json": "e1a470d96ff613f362bed2f945bc77a8237eedb010f689883cbdef7b7c908a27",
+        "embeddings.jsonl": "5a91517fab086164286e9015247cc1e4b7e0d1b60a54d62b098f54d468bd453b"
+      },
       "minKappa": { "Negative": null, "Positive": null },
       "calibration": []
     }
